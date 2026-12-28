@@ -69,7 +69,10 @@ bool XmbDocument::load( const uint8_t *pBuffer, size_t size ) {
         return false;
     }
 
+    // One zero byte more than the file: the last string of some documents ends with the file, without a terminator.
+    data.reserve( size + 1 );
     data.assign( pBuffer, pBuffer + size );
+    data.push_back( 0 );
 
     // Header offsets are small, so the endianness can be guessed from the
     // string table offset.

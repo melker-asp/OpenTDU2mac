@@ -132,7 +132,7 @@ public:
     const char *readString( uint32_t offset ) const;
     const uint8_t *getDataPointer( uint32_t offset ) const;
     inline uint32_t getDataSize() const {
-        return static_cast<uint32_t>( data.size() - dataStart );
+        return static_cast<uint32_t>( data.size() - 1 - dataStart ); // without the added terminator
     }
 
 private:
