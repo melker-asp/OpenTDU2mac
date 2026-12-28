@@ -539,6 +539,30 @@ class BigToolTest(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
 
+class BankPackTest(unittest.TestCase):
+    """otdu2_bnk_tool pack: every name keeps its own content."""
+
+    def test_pack_keeps_names_and_content_together(self):
+        tool = Path(TOOL).with_name(Path(TOOL).name.replace("big_tool", "bnk_tool"))
+        if not tool.exists():
+            self.skipTest("otdu2_bnk_tool is not built")
+        # By name a.2db, a.3dd, b.2db; the tree in the bank groups by extension.
+        files = {"a.2db": b"A" * 10, "a.3dd": b"B" * 20, "b.2db": b"C" * 30, "maps/c.2db": b"D" * 40}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, data in files.items():
+                (root / "in" / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / "in" / name).write_bytes(data)
+            subprocess.run([tool, "pack", root / "in", root / "out.bnk"], check=True, capture_output=True)
+            listing = subprocess.run([tool, "list", root / "out.bnk"], check=True, capture_output=True, text=True).stdout
+        sizes = {}
+        for line in listing.splitlines():
+            words = line.split()
+            if words and words[0].isdigit():
+                sizes[words[-1].replace("\\", "/")] = int(words[-2])
+        self.assertEqual(sizes, {name: len(data) for name, data in files.items()})
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
