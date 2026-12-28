@@ -89,7 +89,7 @@ public:
     // Used by the world streaming: the sector banks ahead of the car are read
     // before they are needed (the world and the collision both load the same
     // sector bank). The entries stay until the budget evicts the least recently
-    // used (-filecachemb <n>, default 768; 0 = off). The prefetch only reads
+    // used (-filecachemb <n>, default 768, Mac 192; 0 = off). The prefetch only reads
     // bytes - parsing stays with the caller on the main thread.
     void prefetchFile( const char *pPath );
     struct FileCacheStats {
