@@ -4259,6 +4259,109 @@ bool GMFreeRide::playSchoolIntro( const std::string &spot ) {
     return true;
 }
 
+namespace {
+// Where the intro of a class plays (CINE kinds 8..0x17, 0xd60470): the bank and the spot, on the championship's island [CODE].
+struct ChampionshipIntro {
+    const char *pClass; // "H": the second ("high") championship of the class
+    const char *pBank;
+    const char *pSpot;
+    const char *pInterior; // the two scenes that also load the spot's room
+};
+constexpr ChampionshipIntro kChampionshipIntros[] = {
+    { "A1", "asphalt/sta_a1", "ERS_A", nullptr },       { "A2", "asphalt/sta_a7_a2", "ERS_A", nullptr },
+    { "A3", "asphalt/sta_a3", "EPH_L3A", nullptr },     { "A4", "asphalt/sta_a4", "EPH_L5Y", nullptr },
+    { "A5", "asphalt/sta_a5", "ERS_A", nullptr },       { "A6", "asphalt/sta_a6", "ECH_IA", "interior/ich_ia.bnk" },
+    { "A7", "asphalt/sta_a7_a2", "ERS_A", nullptr },    { "B3", "offroad/stb_b3", "ESTOL_B", nullptr },
+    { "B4", "offroad/stb_b4", "ERS_B", nullptr },       { "B4H", "offroad/stb_b4_high", "ERS_B", nullptr },
+    { "C3", "classic/stc_c3", "ECDC_ITA", "interior/icdc_ita.bnk" },
+    { "C3H", "classic/stc_c3_high", "ERS_C", nullptr }, { "C4", "classic/stc_c4", "EHD_B", nullptr },
+    { "C4H", "classic/stc_c4_high", "EAS_D", nullptr }, { "CUP_IBIZA1", "cups/cup_ibiza1", "E_HOTELA", nullptr },
+    { "CUP_HAWAI1", "cups/cup_hawai1", nullptr, nullptr }, { "CUP_HAWAI2", "cups/cup_hawai2", nullptr, nullptr },
+};
+
+// The class in the name of its scene: C_A7, C_B4H, C_CUP_IBIZA1 (0xd5f380) [CODE].
+std::string ChampionshipIntroClass( const LicenseInfo &championship ) {
+    if ( IsCup( championship ) ) {
+        return ( championship.Island == 1 ? "CUP_HAWAI" : "CUP_IBIZA" ) + std::to_string( championship.Order );
+    }
+    const char *pClass = VehicleClassName( championship.VehicleCategory[0] );
+    return pClass == nullptr ? std::string() : std::string( pClass ) + ( championship.Order == 2 ? "H" : "" );
+}
+} // namespace
+
+bool GMFreeRide::playChampionshipIntro( const std::string &race ) {
+    const LicenseInfo *pChampionship = findRaceChampionship( race );
+    if ( pChampionship == nullptr || pChampionship->Challenges.empty() || CmdLine::HasArg( "-nochampintro" ) ) {
+        return false;
+    }
+    // Once, before the first race of the championship [INF: the code that asks for the scene is not readable].
+    int32_t &seen = GetPlayerProfile().PhoneState["ChampIntro" + pChampionship->Challenges.front()];
+    if ( seen != 0 || std::any_of( pChampionship->Challenges.begin(), pChampionship->Challenges.end(), IsTestPassed ) ) {
+        return false;
+    }
+    const std::string name = ChampionshipIntroClass( *pChampionship );
+    if ( std::none_of( std::begin( kChampionshipIntros ), std::end( kChampionshipIntros ),
+                       [&]( const ChampionshipIntro &intro ) { return name == intro.pClass; } ) ) {
+        return false; // the "high" championships of the A classes have no scene in the data
+    }
+    seen = 1;
+    SaveProfile( "championship intro" );
+    playChampionshipIntro( *pChampionship, race );
+    return true;
+}
+
+void GMFreeRide::playChampionshipIntro( const LicenseInfo &championship, const std::string &race ) {
+    const std::string name = ChampionshipIntroClass( championship );
+    const auto pIntro = std::find_if( std::begin( kChampionshipIntros ), std::end( kChampionshipIntros ),
+                                      [&]( const ChampionshipIntro &intro ) { return name == intro.pClass; } );
+    if ( pIntro == std::end( kChampionshipIntros ) ) {
+        return;
+    }
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = std::string( "scenarics/cinematics/" ) + pIntro->pBank + ".bnk";
+    request.Cinematic = "C_" + name;
+    if ( pIntro->pSpot == nullptr ) {
+        // Hawaii's cups: the villa EPH_L4B with the id 0x5f42344c9379887d [CODE], at this place [DATA: spots.bin].
+        request.PickX = 50126.0f;
+        request.PickZ = 52451.0f;
+        request.ExteriorPrefix = "eph_l4b";
+    } else {
+        Vector3f entrance, centre;
+        float heading = 0.0f;
+        if ( FindSpotByBankPrefix( islandName, pIntro->pSpot, entrance, heading, &centre ) ) {
+            request.PickX = centre.x;
+            request.PickZ = centre.z;
+        }
+        request.ExteriorPrefix = ToLower( std::string( pIntro->pSpot ) );
+    }
+    if ( name == "CUP_IBIZA1" ) {
+        request.SceneLift = 3.9f; // as authored the people stand 3.9 to 4.2 m under the terrace, in the sea [DATA + INF: how the original raises it is ENC]
+    } else if ( name == "CUP_HAWAI2" ) {
+        request.SceneLift = 1.78f; // and here 1.6 to 2.2 m under the villa's tennis court
+    }
+    if ( pIntro->pInterior != nullptr ) {
+        request.InteriorBank = pIntro->pInterior;
+    }
+    request.bBankCars = true;
+    request.CarActor = "CIN_CAR";
+    if ( name == "C3H" ) {
+        request.bPlayerCar = true; // face to face with Miami's car
+        request.Car = carDesc;
+        request.CarActor = "PLAYER_CAR";
+    }
+    OTDU_LOG_INFO( "FREERIDE: before championship '%s' -> %s\n", championship.Name.c_str(), request.Cinematic.c_str() );
+    playPrizeScene();
+    // The race it was asked for starts after it, on its grid.
+    request.StartQuest = "race:" + race;
+    Ig2Challenge challenge;
+    if ( challenge.load( race ) && !challenge.getGates().empty() ) {
+        const Ig2Gate &grid = challenge.getGates().front();
+        request.ReturnPosition = grid.Position;
+        request.ReturnYaw = std::atan2( grid.Forward.x, grid.Forward.z );
+    }
+}
+
 void GMFreeRide::playPrizeScene() {
     CinViewerRequest &request = GetCinViewerRequest();
     request.Next = eGameMode::GM_FreeRide;
@@ -8264,13 +8367,15 @@ void GMFreeRide::tick( float deltaTime ) {
     if ( !pendingContestRace.empty() && !mapScreen.isOpen() ) {
         const std::string race = pendingContestRace;
         pendingContestRace.clear();
-        startLicenseTest( race );
+        if ( !playChampionshipIntro( race ) ) {
+            startLicenseTest( race );
+        }
         return;
     }
     if ( championshipMenu.isOpen() ) {
         championshipMenu.tick( deltaTime );
         std::string race;
-        if ( championshipMenu.takeStartedRace( race ) ) {
+        if ( championshipMenu.takeStartedRace( race ) && !playChampionshipIntro( race ) ) {
             startLicenseTest( race );
         }
         return;
@@ -10391,6 +10496,22 @@ void GMFreeRide::tick( float deltaTime ) {
                     break;
                 }
             }
+        }
+        // -champintro <A7 | B4H | CUP_IBIZA1 ...> (test): the scene before that championship, then its first race.
+        static bool bChampIntroDone = false;
+        if ( const char *pClass = CmdLine::GetArgValue( "-champintro" ); pClass != nullptr && !bChampIntroDone && ++questFrames == 90 ) {
+            bChampIntroDone = true;
+            for ( const LicenseInfo *pChampionship : GetChampionships( islandName == "hawai" ? 1 : 0 ) ) {
+                if ( ChampionshipIntroClass( *pChampionship ) == pClass && !pChampionship->Challenges.empty() ) {
+                    playChampionshipIntro( *pChampionship, pChampionship->Challenges.front() );
+                    break;
+                }
+            }
+        }
+        if ( pendingQuest.compare( 0, 5, "race:" ) == 0 && ++questFrames == 60 ) {
+            const std::string race = pendingQuest.substr( 5 );
+            pendingQuest.clear();
+            startLicenseTest( race ); // the championship's intro just ended
         }
         if ( pendingQuest.compare( 0, 5, "duel:" ) == 0 && ++questFrames == 60 ) {
             const std::string duelClass = pendingQuest.substr( 5 );

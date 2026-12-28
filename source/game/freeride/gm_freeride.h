@@ -269,6 +269,9 @@ private:
     bool playPrizeOfRace(); // starts that scene once; false when there is none
     void playChampionshipScene( const LicenseInfo &championship, int32_t rank );
     bool playSchoolIntro( const std::string &spot );
+    // The scene before a championship or a cup, once per profile, when its first race is chosen; the race starts after it.
+    bool playChampionshipIntro( const std::string &race );
+    void playChampionshipIntro( const LicenseInfo &championship, const std::string &race );
     void playPrizeScene(); // starts the scene in GetCinViewerRequest(), the drive goes on where the car is now
     void playCupScene( const LicenseInfo &cup ); // cup_win.bnk
     int32_t pendingFrames = 0;
