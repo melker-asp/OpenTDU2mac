@@ -1194,6 +1194,15 @@ bool SaveProfile( const char *pReason ) {
             }
             file << "\n";
         }
+        // A full disk or a failed write must not replace the good save.
+        file.flush();
+        if ( !file.good() ) {
+            file.close();
+            std::error_code removeError;
+            std::filesystem::remove( temp, removeError );
+            OTDU_LOG_WARN( "Profile: writing '%s' failed, the old save is kept\n", temp.string().c_str() );
+            return false;
+        }
     }
     std::error_code ec;
     std::filesystem::rename( temp, path, ec );
