@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "flash/flash_definitions.h"
 
 // The retail stage destination rect (normalized to the backbuffer: x0, y0,
@@ -94,6 +96,7 @@ public:
         Clip *pClip = nullptr;
         std::shared_ptr<Object> pObject;
         int32_t FunctionIndex = -1;
+        uint64_t ScopeId = 0; // Function: Instance::Id of the clip that defined it (0 = the root)
 
         static Value MakeNumber( double v ) { Value r; r.Type = eType::Number; r.Number = v; return r; }
         static Value MakeString( std::string v ) { Value r; r.Type = eType::String; r.String = std::move( v ); return r; }
@@ -111,6 +114,10 @@ public:
     };
 
     struct Instance {
+        // Never used twice, unlike the address: what is kept from one frame to
+        // the next (the hovered button) is the number.
+        static inline std::atomic<uint64_t> sNextId{ 1 };
+        const uint64_t Id = sNextId++;
         uint16_t CharacterId = 0;
         uint16_t Depth = 0;
         FlashMatrix Matrix;
@@ -368,14 +375,15 @@ private:
     std::map<std::string, Value, CaseInsensitiveLess> globals;
     FSCommandCallback fsCommandCallback;
     int32_t actionDepth;
-    // updateMouse: the button under the pointer, the button that holds the
-    // press, and the clip a script drags (startDrag). Only compared or looked
-    // up in the display list before use: a timeline may drop them any time.
-    const Instance *pMouseOver = nullptr;
-    const Instance *pMousePressed = nullptr;
+    // updateMouse: Instance::Id (0 = none) of the button under the pointer, of
+    // the button that holds the press and of the clip a script drags
+    // (startDrag). A timeline may drop them any time and a new object may get
+    // the same address, so no pointer is kept.
+    uint64_t mouseOverId = 0;
+    uint64_t mousePressedId = 0;
     uint16_t mousePressedCharacter = 0;
     bool bMouseHeldInside = false;
-    Clip *pDragClip = nullptr;
+    uint64_t dragId = 0;
     float mouseStage[2] = { 0.0f, 0.0f };
     float dragOffset[2] = { 0.0f, 0.0f };
     bool bDragConstrained = false;
@@ -432,7 +440,9 @@ private:
         Instance *pInstance = nullptr;
     };
     bool findButtonAt( Clip &clip, const FlashMatrix &matrix, float stageX, float stageY, ButtonHit &outHit );
-    Clip *findInstanceOwner( Clip &clip, const Instance *pInstance );
+    // The object with this number and the clip that holds it; empty when it is
+    // gone (or the number is 0).
+    ButtonHit findInstance( Clip &clip, uint64_t id );
     bool isClipAlive( Clip &clip, const Clip *pWanted ) const;
     // transition: one condition bit of BUTTONCONDACTION.
     void fireButton( const ButtonHit &button, uint16_t transition );

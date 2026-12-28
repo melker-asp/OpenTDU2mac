@@ -525,9 +525,7 @@ void FlashPlayer::unload() {
     root.Variables.clear();
     graveyard.clear();
     pendingActions.clear();
-    pMouseOver = nullptr;
-    pMousePressed = nullptr;
-    pDragClip = nullptr;
+    mouseOverId = mousePressedId = dragId = 0;
     functions.clear();
     globals.clear();
     definitions.destroy();
@@ -1828,7 +1826,7 @@ FlashPlayer::Value FlashPlayer::callMethod( Value &object, const std::string &na
         } else if ( method == "startdrag" ) {
             // startDrag(lockCenter, left, top, right, bottom), in the parent's
             // pixels.
-            pDragClip = &target;
+            dragId = target.pInstance != nullptr ? target.pInstance->Id : 0;
             bDragConstrained = args.size() >= 5;
             for ( size_t i = 0; bDragConstrained && i < 4; i++ ) {
                 dragBounds[i] = static_cast<float>( args[i + 1].toNumber() );
@@ -1841,7 +1839,7 @@ FlashPlayer::Value FlashPlayer::callMethod( Value &object, const std::string &na
                 dragOffset[1] = target.pInstance->Matrix.TY - y;
             }
         } else if ( method == "stopdrag" ) {
-            pDragClip = nullptr;
+            dragId = 0;
         } else if ( method == "duplicatemovieclip" && args.size() >= 1 ) {
             return duplicateClip( target, args[0].toString(), args.size() >= 2 ? static_cast<int32_t>( args[1].toNumber() ) : 0 );
         } else if ( method == "attachmovie" && args.size() >= 2 ) {
@@ -2677,7 +2675,7 @@ FlashPlayer::Value FlashPlayer::execute( Clip *pClip, uint32_t offset, uint32_t 
             Value v;
             v.Type = Value::eType::Function;
             v.FunctionIndex = static_cast<int32_t>( functions.size() - 1 );
-            v.pClip = pClip; // the defining timeline (the scope of an event handler)
+            v.ScopeId = pClip->pInstance != nullptr ? pClip->pInstance->Id : 0; // the scope of an event handler
             if ( name.empty() ) {
                 push( v );
             } else {
@@ -2940,18 +2938,25 @@ bool FlashPlayer::findButtonAt( Clip &clip, const FlashMatrix &matrix, float sta
     return false;
 }
 
-FlashPlayer::Clip *FlashPlayer::findInstanceOwner( Clip &clip, const Instance *pInstance ) {
+FlashPlayer::ButtonHit FlashPlayer::findInstance( Clip &clip, uint64_t id ) {
+    ButtonHit hit;
+    if ( id == 0 ) {
+        return hit;
+    }
     for ( auto &entry : clip.DisplayList ) {
-        if ( entry.second.get() == pInstance ) {
-            return &clip;
+        if ( entry.second->Id == id ) {
+            hit.pOwner = &clip;
+            hit.pInstance = entry.second.get();
+            return hit;
         }
         if ( entry.second->pClip != nullptr ) {
-            if ( Clip *pOwner = findInstanceOwner( *entry.second->pClip, pInstance ) ) {
-                return pOwner;
+            hit = findInstance( *entry.second->pClip, id );
+            if ( hit.pInstance != nullptr ) {
+                return hit;
             }
         }
     }
-    return nullptr;
+    return hit;
 }
 
 bool FlashPlayer::isClipAlive( Clip &clip, const Clip *pWanted ) const {
@@ -2971,12 +2976,17 @@ void FlashPlayer::callHandler( const Value &function, Value &object, Clip *pFall
         return;
     }
     // A function runs in the timeline that defined it.
-    Clip *pScope = function.pClip != nullptr && isClipAlive( root, function.pClip ) ? function.pClip : pFallbackScope;
-    callFunction( function.FunctionIndex, pScope, {}, &object );
+    const Instance *pDefiner = findInstance( root, function.ScopeId ).pInstance;
+    Clip *pScope = function.ScopeId == 0 ? &root : pDefiner != nullptr ? pDefiner->pClip.get() : nullptr;
+    callFunction( function.FunctionIndex, pScope != nullptr ? pScope : pFallbackScope, {}, &object );
 }
 
 void FlashPlayer::fireButton( const ButtonHit &button, uint16_t transition ) {
-    for ( const FlashButtonCondition &condition : definitions.getButton( button.pInstance->CharacterId )->Conditions ) {
+    const FlashButton *pButton = button.pInstance != nullptr ? definitions.getButton( button.pInstance->CharacterId ) : nullptr;
+    if ( pButton == nullptr ) {
+        return;
+    }
+    for ( const FlashButtonCondition &condition : pButton->Conditions ) {
         if ( ( condition.Conditions & transition ) != 0 && condition.ActionLength > 0 ) {
             pendingActions.push_back( { button.pOwner, condition.ActionOffset, condition.ActionLength } );
         }
@@ -3013,11 +3023,10 @@ void FlashPlayer::fireButton( const ButtonHit &button, uint16_t transition ) {
 // The dragged clip follows the pointer, then its onEnterFrame runs (the option
 // sliders read their value from their own _x there and report it).
 void FlashPlayer::updateDrag( float stageX, float stageY ) {
+    const Instance *pDragged = findInstance( root, dragId ).pInstance;
+    Clip *pDragClip = pDragged != nullptr ? pDragged->pClip.get() : nullptr;
     if ( pDragClip == nullptr ) {
-        return;
-    }
-    if ( !isClipAlive( root, pDragClip ) || pDragClip->pInstance == nullptr ) {
-        pDragClip = nullptr;
+        dragId = 0;
         return;
     }
     float x = 0.0f, y = 0.0f;
@@ -3047,38 +3056,42 @@ bool FlashPlayer::updateMouse( float screenX, float screenY, bool bMoved, bool b
         return false;
     }
     if ( !bMoved && !bPressed && !bReleased ) {
-        return pMouseOver != nullptr;
+        return mouseOverId != 0;
     }
     screenToStage( screenX, screenY, mouseStage[0], mouseStage[1] );
+    // The pointers of a hit are good until the next tick (the graveyard keeps
+    // what a handler removes); findInstance tells whether it is still shown.
     auto hitTest = [&]() {
         ButtonHit hit;
         findButtonAt( root, FlashMatrix(), mouseStage[0], mouseStage[1], hit );
         return hit;
     };
+    auto isShown = [&]( const ButtonHit &hit ) {
+        return hit.pInstance != nullptr && findInstance( root, hit.pInstance->Id ).pInstance != nullptr;
+    };
     auto rollTo = [&]( const ButtonHit &hit ) {
-        if ( hit.pInstance == pMouseOver ) {
+        const uint64_t hitId = hit.pInstance != nullptr ? hit.pInstance->Id : 0;
+        if ( hitId == mouseOverId ) {
             return;
         }
-        ButtonHit previous;
-        previous.pInstance = const_cast<Instance *>( pMouseOver );
-        previous.pOwner = pMouseOver != nullptr ? findInstanceOwner( root, pMouseOver ) : nullptr;
-        pMouseOver = hit.pInstance;
-        if ( previous.pOwner != nullptr ) {
+        const ButtonHit previous = findInstance( root, mouseOverId );
+        mouseOverId = hitId;
+        if ( previous.pInstance != nullptr ) {
             fireButton( previous, kOverUpToIdle );
         }
         // The roll out may have rebuilt the display list.
-        if ( hit.pInstance != nullptr && findInstanceOwner( root, hit.pInstance ) == hit.pOwner ) {
+        if ( isShown( hit ) ) {
             fireButton( hit, kIdleToOverUp );
         }
     };
-    if ( pMousePressed == nullptr ) {
+    if ( mousePressedId == 0 ) {
         rollTo( hitTest() );
         if ( bPressed ) {
             // Again: the roll over may have opened the row with its arrows.
             const ButtonHit hit = hitTest();
             rollTo( hit );
-            if ( hit.pInstance != nullptr && findInstanceOwner( root, hit.pInstance ) == hit.pOwner ) {
-                pMousePressed = hit.pInstance;
+            if ( isShown( hit ) ) {
+                mousePressedId = hit.pInstance->Id;
                 mousePressedCharacter = hit.pInstance->CharacterId;
                 bMouseHeldInside = true;
                 fireButton( hit, kOverUpToOverDown );
@@ -3086,32 +3099,28 @@ bool FlashPlayer::updateMouse( float screenX, float screenY, bool bMoved, bool b
         }
     }
     updateDrag( mouseStage[0], mouseStage[1] );
-    if ( pMousePressed != nullptr ) {
+    if ( mousePressedId != 0 ) {
         const ButtonHit hit = hitTest();
+        const ButtonHit held = findInstance( root, mousePressedId );
         // The timeline may have replaced the button between press and release.
         const bool bInside = hit.pInstance != nullptr &&
-                             ( hit.pInstance == pMousePressed ||
-                               ( hit.pInstance->CharacterId == mousePressedCharacter &&
-                                 findInstanceOwner( root, pMousePressed ) == nullptr ) );
-        ButtonHit pressed = hit;
-        if ( !bInside ) {
-            pressed.pInstance = const_cast<Instance *>( pMousePressed );
-            pressed.pOwner = findInstanceOwner( root, pMousePressed );
-        }
-        if ( pressed.pOwner != nullptr && bInside != bMouseHeldInside ) {
+                             ( hit.pInstance->Id == mousePressedId ||
+                               ( hit.pInstance->CharacterId == mousePressedCharacter && held.pInstance == nullptr ) );
+        const ButtonHit pressed = bInside ? hit : held;
+        if ( pressed.pInstance != nullptr && bInside != bMouseHeldInside ) {
             fireButton( pressed, bInside ? kOutDownToOverDown : kOverDownToOutDown );
         }
         bMouseHeldInside = bInside;
         if ( bReleased ) {
-            pMousePressed = nullptr;
-            if ( pressed.pOwner != nullptr && findInstanceOwner( root, pressed.pInstance ) == pressed.pOwner ) {
-                pMouseOver = bInside ? pressed.pInstance : nullptr;
+            mousePressedId = 0;
+            if ( isShown( pressed ) ) {
+                mouseOverId = bInside ? pressed.pInstance->Id : 0;
                 fireButton( pressed, bInside ? kOverDownToOverUp : kOutDownToIdle );
             }
-            pDragClip = nullptr;
+            dragId = 0;
         }
     }
-    return pMouseOver != nullptr;
+    return mouseOverId != 0;
 }
 
 void FlashPlayer::screenToStage( float screenX, float screenY, float &outX, float &outY ) const {
