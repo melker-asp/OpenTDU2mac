@@ -19,7 +19,7 @@ read as they are, the Jolt physics library, and D3D9 → SPIR-V shader translati
 
 The original game is **not** included. OpenTDU2 reads the files of a legal copy: the *unpacked* layout used by the
 TDU2 Universal Launcher (`Euro/Bnk`, `Euro/Shaders`, ...), or the retail `bigfile_EU_*.big` archives as Steam installs
-them (new: only the title screen has been checked that way, and the radio songs and some map pictures are missing).
+them (new, tested on macOS only).
 
 Everything is read from the game files or from the **readable** code of `TestDrive2.exe`. About 3 MB of the
 executable is encrypted by SecuROM; that part is never decrypted or bypassed. When a behaviour lives only there,

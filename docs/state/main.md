@@ -25,8 +25,9 @@ Task: let the game read the retail Steam archives directly, so no unpacked copy 
 - `find` on 297 known names: all found, and the three ways to load a file give the same bytes.
 
 ### Not done / next
-- `listFolder` / `resolvePath` do not see the archives (hashes, no names): list in `docs/re/bigfile_spec.md`. Start with
-  `RadioPlayer::load` in `source/audio/radio_player.cpp`.
+- Later the same night: the callers of `listFolder` / `resolvePath` were all checked (table in
+  `docs/re/bigfile_spec.md`). `RadioPlayer::load` takes the song names from setup.xmb, the map names the shop pictures
+  from the spot records (`CompleteIdentifier`). A run with the same files loose logs the same stations and pictures.
 - Free ride from the archives, and any build on Windows / Linux / Android: not run.
 - The first start took 15 s on one frame while the shaders were translated; the second start 0.2 s.
 

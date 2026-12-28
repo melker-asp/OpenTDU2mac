@@ -74,8 +74,20 @@ warning. `-nobigfiles` ignores them all.
 
 prints where the game reads a path from.
 
-**Limit:** the archives hold hashes, not names, so `listFolder` and `resolvePath` only see loose files. The shaders are
-loose in the Steam version, so the renderer is not affected. These callers are, and still need a list of names:
-the radio songs (`source/audio/radio_player.cpp`, `RadioPlayer::load`), the shop pictures of the map
-(`source/game/map_screen.cpp`, `mapscreens/spots`), the interiors of the scene editor
-(`source/game/scene_editor/scene_interior.cpp`), the asset and UI viewers and `-dumpflashart all`.
+**Limit:** the archives hold hashes, not names, so `listFolder` and `resolvePath` only see loose files. Every caller
+was checked (2026-12-28):
+
+| Caller | With the archives |
+|---|---|
+| shaders, `EdenShaderSystem::initialize` | loose files in the Steam version: 113 libraries |
+| radio songs, `RadioPlayer::load` | named by `sound/radio/setup.xmb`: 65 songs, the same three stations as with loose files |
+| shop pictures, `MapScreen::loadRealtorPreviews` | named by the spot record, see below: Ibiza 47 banks |
+| scenes of the scene editor, `ListSceneFiles` | the port's own files, never in an archive |
+| `icons/fuel.png`, `props/*`, `ObjMesh`, `TunerParts` (`resolvePath`) | the port's own / mod images, never in an archive |
+| interior list of the scene editor, asset viewer, UI viewer, `-dumpflashart all` | developer tools: the list only shows loose files; opening a bank by its path works. Unpack with `otdu2_big_tool extract` to browse |
+
+**Spot names** `[DATA]`: a `spots.bin` record holds the first 8 characters of the building name (+8) and the
+identifier of the whole name (+0). The identifier only adds the characters up in 8 slots, so taking the known ones out
+leaves the rest: `ETUN_A` + id -> `ETUN_A_1275I` (`CompleteIdentifier`, `source/shared.h`). 115 of the 207 records of
+the three islands name a bank in `frontend/allres/mapscreens/spots/`; the others are houses (their pictures are in
+`realtorscr/`), `EDI_B` / `ENC` buildings, the hotel and the casino.
