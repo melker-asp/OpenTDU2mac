@@ -1538,8 +1538,9 @@ void EdenRenderer::prewarmPipelines() {
     }
 }
 
-void EdenRenderer::setAsyncPipelines( bool bEnable ) {
+void EdenRenderer::setAsyncPipelines( bool bEnable, bool bWillFinish ) {
     bAsyncPipelines = bEnable;
+    bOwnPipelineCaches = bEnable && bWillFinish && pDevice != nullptr && pDevice->isPipelineCacheNew();
     if ( !bEnable || !bManifestDirty || pDevice == nullptr ) {
         return;
     }
@@ -1559,9 +1560,19 @@ void EdenRenderer::setAsyncPipelines( bool bEnable ) {
 }
 
 void EdenRenderer::finishPipelines() {
-    if ( pWarmPool != nullptr ) {
-        pWarmPool->waitIdle();
-        adoptWarmedPipelines();
+    if ( pWarmPool == nullptr ) {
+        return;
+    }
+    pWarmPool->waitIdle();
+    adoptWarmedPipelines();
+    // The workers are idle: their own caches (submitPipeline) go into the one that is saved.
+    if ( !workerCaches.empty() ) {
+        vkMergePipelineCaches( pDevice->getDevice(), pDevice->getPipelineCache(), static_cast<uint32_t>( workerCaches.size() ),
+                               workerCaches.data() );
+        for ( VkPipelineCache cache : workerCaches ) {
+            vkDestroyPipelineCache( pDevice->getDevice(), cache, nullptr );
+        }
+        workerCaches.clear();
     }
 }
 
@@ -1572,11 +1583,30 @@ void EdenRenderer::submitPipeline( const PipelineKey &key, const EdenMesh &mesh,
         pWarmPool = std::make_unique<WarmPool>( std::clamp( CmdLine::GetArgInt( "-pipelineworkers", 3 ), 1, 16 ) );
     }
     numWarmSubmitted++;
+    // MoltenVK holds the lock of a pipeline cache while Metal compiles, so workers that share one cache take turns. While
+    // the frame waits for all of them (finishPipelines) on a first start, each works with a cache of its own.
+    const bool bOwnCache = bOwnPipelineCaches;
     pWarmPool->submit(
-        [this, key, mesh, pProgram, state, pass]() {
-            VkPipeline pipeline = createPipeline( mesh, pProgram, state, pass, "warm" );
+        [this, key, mesh, pProgram, state, pass, bOwnCache]() {
+            VkPipelineCache cache = VK_NULL_HANDLE;
+            if ( bOwnCache ) {
+                std::lock_guard<std::mutex> lock( warmMutex );
+                if ( !workerCaches.empty() ) {
+                    cache = workerCaches.back();
+                    workerCaches.pop_back();
+                }
+            }
+            if ( bOwnCache && cache == VK_NULL_HANDLE ) {
+                VkPipelineCacheCreateInfo info = {};
+                info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+                vkCreatePipelineCache( pDevice->getDevice(), &info, nullptr, &cache );
+            }
+            VkPipeline pipeline = createPipeline( mesh, pProgram, state, pass, "warm", cache );
             std::lock_guard<std::mutex> lock( warmMutex );
             warmed.emplace_back( key, pipeline );
+            if ( cache != VK_NULL_HANDLE ) {
+                workerCaches.push_back( cache );
+            }
         },
         bNext );
 }
@@ -1690,7 +1720,7 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
 }
 
 VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &st,
-                                         VkRenderPass pass, const char *pMaterialName ) {
+                                         VkRenderPass pass, const char *pMaterialName, VkPipelineCache cache ) {
     static const bool bSwapCull = CmdLine::HasArg( "-edenswapcull" );
     const uint32_t cullMode = st.CullMode;
     const uint32_t writeMask = st.WriteMask;
@@ -1892,8 +1922,8 @@ VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram
     VkPipeline pipeline = VK_NULL_HANDLE;
     static const bool bLogPipeTimes = CmdLine::HasArg( "-logpipetimes" );
     const auto pipeStart = std::chrono::steady_clock::now();
-    if ( vkCreateGraphicsPipelines( device, pDevice->getPipelineCache(), 1, &pipelineInfo, nullptr, &pipeline ) !=
-         VK_SUCCESS ) {
+    if ( vkCreateGraphicsPipelines( device, cache != VK_NULL_HANDLE ? cache : pDevice->getPipelineCache(), 1, &pipelineInfo,
+                                    nullptr, &pipeline ) != VK_SUCCESS ) {
         OTDU_LOG_WARN( "Eden: pipeline creation failed for %s\n", pProgram->Name.c_str() );
         pipeline = VK_NULL_HANDLE;
     }

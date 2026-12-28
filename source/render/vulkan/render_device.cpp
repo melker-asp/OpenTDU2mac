@@ -634,6 +634,7 @@ bool RenderDevice::createDevice() {
             cacheData.clear();
         }
     }
+    bPipelineCacheNew = cacheData.empty();
     VkPipelineCacheCreateInfo cacheInfo = {};
     cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
     cacheInfo.initialDataSize = cacheData.size();

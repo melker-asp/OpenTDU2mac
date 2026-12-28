@@ -1444,7 +1444,7 @@ void EdenSceneView::renderOffscreen() {
             pRenderer->setAsyncPipelines( false );
         }
     } asyncPipelineScope{ pRenderer, bAsyncPipelines && ++numSceneFrames <= kFirstFrames };
-    pRenderer->setAsyncPipelines( bAsyncPipelines );
+    pRenderer->setAsyncPipelines( bAsyncPipelines, asyncPipelineScope.bFinish );
     RenderDevice &device = gpRender->getDevice();
     ensureTargets();
     static const bool bLogTimes = CmdLine::HasArg( "-logscenetimes" );

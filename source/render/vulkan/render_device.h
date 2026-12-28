@@ -297,6 +297,8 @@ public:
     void destroyTexture( GPUTexture *pTexture );
     inline VkRenderPass getRenderPass() const { return mainRenderPass; }
     inline VkPipelineCache getPipelineCache() const { return pipelineCache; }
+    // No usable <userdata>/pipeline_cache.bin: the first start, or a new driver.
+    inline bool isPipelineCacheNew() const { return bPipelineCacheNew; }
     inline VkPhysicalDevice getPhysicalDevice() const { return physicalDevice; }
 
     GPUBuffer *createBuffer( VkDeviceSize size,
@@ -540,6 +542,7 @@ private:
     VkDescriptorSetLayout textureSetLayout;
     VkPipelineLayout defaultPipelineLayout;
     VkPipelineCache pipelineCache;
+    bool bPipelineCacheNew = true;
     std::unordered_map<uint32_t, VkSampler> samplers;
     std::string pendingScreenshot;
     bool pendingScreenshotStamp = true;
