@@ -508,6 +508,14 @@ bool GMShop::enter( TestDriveGameInstance *pInstance ) {
     // only evaluates /:EnoughMoney when state_Demo == 0.
     ui.setVariable( "/:Version", "W.I.P" );
     ui.setVariableBool( "/:state_Demo", false );
+    if ( !bFreeRide && profile.StoryStep == 7 &&
+         std::none_of( cars.begin(), cars.end(), [&profile]( const ShopCar &car ) { return car.Price <= profile.Money; } ) ) {
+        // A save from before the start money was paid (GMFreeRide::enter): the story's dealer cannot be left
+        // without a car, so the player gets that money here.
+        profile.Money = kStoryStartMoney;
+        OTDU_LOG_INFO( "SHOP: no car within reach, story start money $%d\n", profile.Money );
+        SaveProfile( "story start money" );
+    }
     updateMoneyVariables();
     walk.setSelectionCallback( [this]( int32_t index ) { onSelection( index ); } );
     walk.setCursorLabels( true );
