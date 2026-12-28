@@ -1437,6 +1437,7 @@ void EdenRenderer::saveManifest() {
     }
     std::error_code error;
     std::filesystem::rename( temp, path, error );
+    bManifestDirty = false;
     OTDU_LOG_INFO( "EdenRenderer: pipeline manifest saved (%zu entries)\n", manifest.size() );
 }
 
@@ -1534,6 +1535,26 @@ void EdenRenderer::prewarmPipelines() {
             continue;
         }
         submitPipeline( key, mesh, pProgram, entry.State, pass, false );
+    }
+}
+
+void EdenRenderer::setAsyncPipelines( bool bEnable ) {
+    bAsyncPipelines = bEnable;
+    if ( !bEnable || !bManifestDirty || pDevice == nullptr ) {
+        return;
+    }
+    // Both caches used to be written only at a clean exit: after a crash or a forced quit the next start compiled
+    // everything again. While driving they are written every minute that brought something new, the big one on a worker.
+    const uint64_t now = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count() );
+    if ( now - lastCacheSaveMs < 60000 ) {
+        return;
+    }
+    lastCacheSaveMs = now;
+    saveManifest();
+    if ( pWarmPool != nullptr ) {
+        RenderDevice *pRenderDevice = pDevice;
+        pWarmPool->submit( [pRenderDevice]() { pRenderDevice->savePipelineCache(); } );
     }
 }
 
