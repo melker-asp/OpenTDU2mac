@@ -7310,7 +7310,7 @@ void GMFreeRide::tick( float deltaTime ) {
             if ( gpInput->wasPressed( eInputAction::IA_MenuDown ) ) {
                 mapScreen.menuMove( 1 );
             }
-            if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) && mapScreen.menuAccept() ) {
+            if ( ( mapScreen.menuMouse() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) && mapScreen.menuAccept() ) {
                 Vector3f travelPoint;
                 if ( mapScreen.takeFastTravel( travelPoint ) ) {
                     OTDU_LOG_INFO( "FREERIDE: fast travel (Go there) to (%.1f, %.1f, %.1f)\n", travelPoint.x, travelPoint.y, travelPoint.z );
@@ -7401,7 +7401,7 @@ void GMFreeRide::tick( float deltaTime ) {
                     teleportTo( travelPoint, 0.0f, false );
                 }
             }
-        } else if ( mapScreen.isUiShown() && gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
+        } else if ( mapScreen.isUiShown() && ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) ) {
             // OK on a spot's hover card opens its pop-up; elsewhere it opens the menu at the cursor:
             // go there / target / bookmark (the retail wording)
             if ( !mapScreen.cardAccept() ) {

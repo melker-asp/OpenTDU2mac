@@ -248,6 +248,14 @@ public:
     void menuMove( int32_t step );
     // Runs the selected row; true when the menu did something (it closes).
     bool menuAccept();
+    // The mouse over the OK menu: the row under the pointer is selected; true when it was clicked.
+    bool menuMouse();
+    // True once when the map was clicked at the cursor (the same as OK).
+    bool takeMouseAccept() {
+        const bool bAccept = bMouseAccept;
+        bMouseAccept = false;
+        return bAccept;
+    }
     // True once when "Go there" was chosen: the point to fast travel to.
     bool takeFastTravel( Vector3f &outPoint );
     inline bool hasRoute() const { return routePoints.size() > 1; }
@@ -379,6 +387,9 @@ private:
     // the threshold and repeated while it stays there (kZoomRepeatDelay /
     // kZoomRepeatRate).
     int32_t takeZoomStep( float deltaTime );
+    // The pointer: moves the cursor over the whole island; closer in, a drag pans, a click centres the view on the
+    // point and a click on the cursor is OK.
+    void updateMouse();
     void openCredits();
     void closeCreditsState();
     void buildSpots();
@@ -411,6 +422,12 @@ private:
     bool bZoomOutHeld = false;
     float zoomHoldTime = 0.0f;
     float zoomRepeatTimer = 0.0f;
+    float wheelNotches = 0.0f; // a trackpad scrolls in small parts of a notch
+    float wheelTimer = 0.0f;
+    float wheelIdle = 0.0f; // seconds since the last scroll event
+    bool bWheelStep = false;
+    bool bMouseHeld = false, bMouseDragged = false, bMouseAccept = false;
+    float mouseX = 0.0f, mouseY = 0.0f, mousePressX = 0.0f, mousePressY = 0.0f; // canvas px
     Vector3f playerPosition;
     float playerHeadingX = 0.0f, playerHeadingZ = 1.0f;
     Vector3f center;
