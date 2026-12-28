@@ -12,6 +12,15 @@ float HorizontalDistance( const Vector3f &a, const Vector3f &b ) {
     const float dx = a.x - b.x, dz = a.z - b.z;
     return std::sqrt( dx * dx + dz * dz );
 }
+
+// Draining the device for a dropped bank stopped the car for 35-50 ms on the Mac. There the bank is kept until the frames
+// that may still use it are long done.
+#if defined( __APPLE__ )
+constexpr bool kRetireDropped = true;
+#else
+constexpr bool kRetireDropped = false;
+#endif
+constexpr uint64_t kRetireFrames = 8;
 } // namespace
 
 std::vector<SpotRecord> LoadSpotList( const std::string &island ) {
@@ -129,6 +138,7 @@ void SpotExteriors::unload() {
         gpRender->getDevice().waitIdle();
     }
     exteriors.clear();
+    retired.clear();
     spots.clear();
     bHasTicked = false;
 }
@@ -136,6 +146,13 @@ void SpotExteriors::unload() {
 bool SpotExteriors::tick( EdenSceneView &view, const Vector3f &position, bool bEnabled ) {
     if ( spots.empty() ) {
         return false;
+    }
+    // Dropped banks no frame uses any more (below).
+    if ( !retired.empty() && gpRender != nullptr ) {
+        const uint64_t frame = gpRender->getDevice().getFrameNumber();
+        retired.erase( std::remove_if( retired.begin(), retired.end(),
+                                       [frame]( const RetiredExterior &entry ) { return frame >= entry.Frame + kRetireFrames; } ),
+                       retired.end() );
     }
     // The list is small but the loop is per frame: only re-evaluate when the
     // caller moved (the load / unload band is 500 m wide, so 10 m is plenty) —
@@ -165,7 +182,9 @@ bool SpotExteriors::tick( EdenSceneView &view, const Vector3f &position, bool bE
             bAnyDropping |= !bKeep;
         }
         if ( bAnyDropping ) {
-            gpRender->getDevice().waitIdle();
+            if ( !kRetireDropped ) {
+                gpRender->getDevice().waitIdle();
+            }
             if ( EdenRenderer *pRenderer = gpRender->getEdenRenderer() ) {
                 pRenderer->clearRtInstances();
             }
@@ -188,6 +207,9 @@ bool SpotExteriors::tick( EdenSceneView &view, const Vector3f &position, bool bE
         } else {
             OTDU_LOG_INFO( "SpotExteriors: '%s' dropped (%.0f m, unload at %.0f)\n", ( *it )->getPath().c_str(),
                            nearDistance, kUnloadDistance );
+            if ( kRetireDropped && gpRender != nullptr ) {
+                retired.push_back( { std::move( *it ), gpRender->getDevice().getFrameNumber() } );
+            }
             it = exteriors.erase( it );
             bUnloaded = true;
         }
