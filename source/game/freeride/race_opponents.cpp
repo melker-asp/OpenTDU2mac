@@ -150,6 +150,10 @@ void RaceOpponents::routeLeg( const Vector3f &from, const Vector3f &to, std::vec
     const EdgePoint a = nearestEdgePoint( from );
     const EdgePoint b = nearestEdgePoint( to );
     if ( a.Edge < 0 || b.Edge < 0 || a.Gap > kRouteSnap || b.Gap > kRouteSnap ) {
+        if ( CmdLine::HasArg( "-logopponents" ) ) {
+            OTDU_LOG_INFO( "RaceOpponents: leg (%.0f, %.0f) - (%.0f, %.0f) straight: %.0f m and %.0f m from a road\n", from.x, from.z,
+                           to.x, to.z, a.Gap, b.Gap );
+        }
         out.push_back( to );
         return;
     }
@@ -192,6 +196,10 @@ void RaceOpponents::routeLeg( const Vector3f &from, const Vector3f &to, std::vec
     const float best = Min( graphLength, directLength );
     // A detour far longer than the gap between the gates is not the course
     // (two gates across a junction the graph does not join) [INF].
+    if ( CmdLine::HasArg( "-logopponents" ) ) {
+        OTDU_LOG_INFO( "RaceOpponents: leg (%.0f, %.0f) - (%.0f, %.0f): %.0f m by road, %.0f m straight%s\n", from.x, from.z, to.x,
+                       to.z, best, straight, best > 3.0f * straight + 300.0f ? ", taken straight" : "" );
+    }
     if ( best > 3.0f * straight + 300.0f ) {
         out.push_back( to );
         return;

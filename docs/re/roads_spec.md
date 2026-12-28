@@ -73,3 +73,13 @@ Not decoded: lanes, speed limits, signals (there is no signal data found in eith
 ## Used by
 - `MapScreen`: `getRoadShapes()` (curve per link, ends on the nodes), explored tracking (distance to the curve) and drawing.
 - `Traffic`: lanes follow the curve (`docs/re/traffic_spec.md`).
+
+## Dead ends and loops (2026-12-28, mac)
+
+- A road with node id 0 at one end is a **dead end**, a road with the same id twice is a **loop** back to its junction
+  [DATA: the curve starts 10-17 m from the one node; Ibiza 39 + 3, Hawai 31 + 20]. The port dropped them.
+- Every race gate that was more than 35 m from the road network lies 0-3 m from one of these roads: 16 championship and
+  cup races [DATA]. Their legs were taken straight: in CHA7A04A the opponents drove off the quay into the harbour.
+- Now a dead end gets a node at its free end and a loop is cut in three. They are the last links of the list, because the
+  profile stores the explored links by index. `-nodeadends` = as before.
+- `-logopponents` logs every leg that leaves the road network ("straight").

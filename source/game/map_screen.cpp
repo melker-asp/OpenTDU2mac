@@ -3137,8 +3137,8 @@ void MapScreen::loadRoads( const std::string &island ) {
     // islands/<island>/level/<island>.bnk holds <Island>_ROAD_MAP.IA [DATA]:
     // 'RI41DAEH' header, then 'EDON' node records (40 bytes: +4 id (1-based),
     // +12 x, +16 y, +20 z floats) and 'DAOR' road records (48 bytes: +28 and +32
-    // the two node ids). 856 nodes / 1392 roads on Ibiza; the road links resolve
-    // for all but 42 (those have 0 ids) [DATA: checked on the island texture].
+    // the two node ids). 856 nodes / 1392 roads on Ibiza; 42 of them are
+    // dead ends (one id 0) and loops (twice the same id) [DATA: checked on the island texture].
     Bank bank;
     const std::string bankPath = gpFile->getBankFolder() + "islands/" + island + "/level/" + island + ".bnk";
     if ( !bank.load( bankPath.c_str() ) ) {
@@ -3329,18 +3329,74 @@ void MapScreen::loadRoads( const std::string &island ) {
             OTDU_LOG_INFO( "MapScreen: DAOR +%zu: %zu distinct;%s\n", field, values.size(), line.c_str() );
         }
     }
-    roadLinks.resize( roadNodes.size() );
-    int32_t links = 0;
+    // Node 0 = no junction at that end: a dead end (Ibiza 39, Hawai 31; many races start or end on one). The same node
+    // twice is a loop back to its junction [DATA: the curve starts 10-17 m from the one node, the other end is far from
+    // any]. A dead end gets a node of its own at the free end, a loop is cut in three so that no link has the same two
+    // nodes as another. They come after the others: the profile stores the explored links by their index.
+    struct RoadLink {
+        size_t Offset;
+        uint32_t A, B;
+        std::vector<Vector3f> Points; // the curve of a dead end or of a piece of a loop
+    };
+    const size_t fileNodes = roadNodes.size();
+    const auto isNode = [&]( uint32_t node ) { return node > 0 && node < fileNodes && roadNodes[node].x >= 0.0f; };
+    std::vector<RoadLink> roads, openRoads;
     for ( const size_t offset : roadOffsets ) {
         const uint32_t a = readU32( offset + 28 ), b = readU32( offset + 32 );
-        if ( a == b || a >= roadNodes.size() || b >= roadNodes.size() || roadNodes[a].x < 0.0f || roadNodes[b].x < 0.0f ) {
+        if ( a != b && isNode( a ) && isNode( b ) ) {
+            roads.push_back( { offset, a, b, {} } );
             continue;
         }
+        const uint32_t node = isNode( a ) ? a : b;
+        const auto found = detail.find( readU32( offset + 4 ) );
+        if ( !isNode( node ) || ( a != b && a != 0 && b != 0 ) || found == detail.end() || found->second.size() < 4 ) {
+            continue;
+        }
+        std::vector<Vector3f> points = found->second;
+        const auto gap = [&]( const Vector3f &point ) { return std::hypot( point.x - roadNodes[node].x, point.z - roadNodes[node].z ); };
+        if ( gap( points.back() ) < gap( points.front() ) ) {
+            std::reverse( points.begin(), points.end() );
+        }
+        const auto addNode = [&]( const Vector3f &point ) {
+            roadNodes.push_back( Vector3f( point.x, 0.0f, point.z ) );
+            roadNodeKinds.push_back( 0 );
+            return static_cast<uint32_t>( roadNodes.size() - 1 );
+        };
+        if ( a != b ) {
+            const uint32_t end = addNode( points.back() );
+            openRoads.push_back( { offset, node, end, std::move( points ) } );
+            continue;
+        }
+        uint32_t from = node;
+        size_t first = 0;
+        for ( size_t piece = 1; piece <= 3; piece++ ) {
+            const size_t last = ( points.size() - 1 ) * piece / 3;
+            const uint32_t to = piece == 3 ? node : addNode( points[last] );
+            openRoads.push_back( { offset, from, to,
+                                   std::vector<Vector3f>( points.begin() + static_cast<std::ptrdiff_t>( first ),
+                                                          points.begin() + static_cast<std::ptrdiff_t>( last ) + 1 ) } );
+            from = to;
+            first = last;
+        }
+    }
+    OTDU_LOG_INFO( "MapScreen: %zu links of dead ends and loops\n", openRoads.size() );
+    if ( !CmdLine::HasArg( "-nodeadends" ) ) {
+        roads.insert( roads.end(), std::make_move_iterator( openRoads.begin() ), std::make_move_iterator( openRoads.end() ) );
+    }
+    roadLinks.resize( roadNodes.size() );
+    int32_t links = 0;
+    for ( RoadLink &road : roads ) {
+        const size_t offset = road.Offset;
+        const uint32_t a = road.A, b = road.B;
         roadEdges.emplace_back( static_cast<int32_t>( a ), static_cast<int32_t>( b ) );
         // The curve from a to b, closed on the nodes (their height is the curve's).
         std::vector<Vector3f> shape;
         const auto found = detail.find( readU32( offset + 4 ) );
-        if ( found != detail.end() && found->second.size() >= 2 ) {
+        if ( !road.Points.empty() ) {
+            shape.emplace_back( roadNodes[a].x, road.Points.front().y, roadNodes[a].z );
+            shape.insert( shape.end(), road.Points.begin(), road.Points.end() );
+            shape.emplace_back( roadNodes[b].x, road.Points.back().y, roadNodes[b].z );
+        } else if ( found != detail.end() && found->second.size() >= 2 ) {
             std::vector<Vector3f> points = found->second;
             auto flat = [&]( const Vector3f &p, const Vector3f &q ) { return ( p.x - q.x ) * ( p.x - q.x ) + ( p.z - q.z ) * ( p.z - q.z ); };
             if ( flat( points.front(), roadNodes[a] ) > flat( points.front(), roadNodes[b] ) ) {
