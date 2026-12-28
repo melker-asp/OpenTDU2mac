@@ -914,7 +914,8 @@ void TestDriveGameInstance::mainLoop() {
 //           family: the button prompts), window=<w>x<h> | fullscreen |
 //           windowed | minimize | restore (what the player does to the window),
 //           click=<x>,<y> (a left click at a point of the window, through SDL's
-//           event queue like a real one)
+//           event queue like a real one), tap=<SDL scancode name> (the same for
+//           a key: unlike key= it goes through the key mapping)
 void TestDriveGameInstance::parseAutoplay( const char *pScript ) {
     std::string script( pScript );
     size_t start = 0;
@@ -1043,6 +1044,17 @@ void TestDriveGameInstance::runAutoplay() {
                 SDL_RestoreWindow( pWindow );
             } else if ( sscanf( command.Argument.c_str(), "%dx%d", &width, &height ) == 2 ) {
                 SDL_SetWindowSize( pWindow, width, height );
+            }
+            continue;
+        }
+        if ( command.Command == "tap" ) {
+            for ( const bool bDown : { true, false } ) {
+                SDL_Event event = {};
+                event.type = bDown ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                event.key.windowID = SDL_GetWindowID( pWindow );
+                event.key.scancode = SDL_GetScancodeFromName( command.Argument.c_str() );
+                event.key.down = bDown;
+                SDL_PushEvent( &event );
             }
             continue;
         }
