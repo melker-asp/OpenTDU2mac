@@ -1,0 +1,131 @@
+#include "shared.h"
+#include "auto_drive.h"
+
+#include "game/map_screen.h"
+#include "system/cmd_line.h"
+
+namespace {
+constexpr float kStuckSeconds = 4.0f;
+constexpr float kLateralGrip = 4.5f; // m/s2 the bends are taken with
+constexpr float kBraking = 4.0f;     // m/s2 planned ahead of a bend
+
+// The point 'along' metres into the route.
+Vector3f PointAt( const std::vector<Vector3f> &points, float along ) {
+    for ( size_t i = 0; i + 1 < points.size(); i++ ) {
+        const Vector3f segment( points[i + 1].x - points[i].x, 0.0f, points[i + 1].z - points[i].z );
+        const float length = segment.length();
+        if ( along <= length && length > 1e-4f ) {
+            return Vector3f( points[i].x, 0.0f, points[i].z ) + segment * ( along / length );
+        }
+        along -= length;
+    }
+    return Vector3f( points.back().x, 0.0f, points.back().z );
+}
+
+float WrapAngle( float angle ) {
+    while ( angle > kPI ) {
+        angle -= 2.0f * kPI;
+    }
+    while ( angle < -kPI ) {
+        angle += 2.0f * kPI;
+    }
+    return angle;
+}
+} // namespace
+
+void AutoDrive::initialize() {
+    targets.clear();
+    const char *pTargets = CmdLine::GetArgValue( "-autodrive" );
+    while ( pTargets != nullptr && *pTargets != '\0' ) {
+        float x = 0.0f, z = 0.0f;
+        if ( sscanf( pTargets, "%f,%f", &x, &z ) != 2 ) {
+            OTDU_LOG_WARN( "AutoDrive: '%s' is not x,z\n", pTargets );
+            break;
+        }
+        targets.push_back( Vector3f( x, 0.0f, z ) );
+        pTargets = strchr( pTargets, ';' );
+        pTargets = pTargets != nullptr ? pTargets + 1 : nullptr;
+    }
+    maxSpeed = static_cast<float>( Max( 10, CmdLine::GetArgInt( "-autodrivespeed", 90 ) ) ) / 3.6f;
+}
+
+bool AutoDrive::tick( MapScreen &map, const Matrix4x4f &carWorld, float speedKmh, float deltaTime,
+                      VehicleDynamics::Input &input, Vector3f &outPosition, float &outHeading ) {
+    input = VehicleDynamics::Input();
+    const Vector3f position = carWorld.getTranslation();
+    const float speed = fabsf( speedKmh ) / 3.6f;
+    distance += speed * deltaTime;
+    driveTime += deltaTime;
+    logTime += deltaTime;
+    if ( logTime >= 15.0f ) {
+        logTime = 0.0f;
+        OTDU_LOG_INFO( "AutoDrive: %.0f s, %.1f km, %.0f km/h at %.0f,%.0f, %u arrivals, %u resets\n", driveTime,
+                       distance / 1000.0f, speedKmh, position.x, position.z, numArrivals, numResets );
+    }
+
+    if ( bRouted && map.getRoutePoints().size() < 2 ) {
+        bRouted = false; // the map closes the route on arrival
+        numArrivals++;
+        current = ( current + 1 ) % targets.size();
+    }
+    if ( !bRouted ) {
+        map.setTarget( targets[current] );
+        bRouted = true;
+        OTDU_LOG_INFO( "AutoDrive: to %.0f,%.0f, %.1f km\n", targets[current].x, targets[current].z,
+                       map.getRouteLength() / 1000.0f );
+    }
+    const std::vector<Vector3f> &points = map.getRoutePoints();
+    if ( points.size() < 2 ) {
+        input.Brake = 1.0f;
+        return false;
+    }
+
+    float offset = 0.0f;
+    Vector3f tangent;
+    const float along = Max( 0.0f, map.projectOnRoute( position, offset, tangent ) );
+
+    // Pure pursuit: steer at a point of the route ahead of the car.
+    const Vector3f aim = PointAt( points, along + 7.0f + speed * 0.55f );
+    const Vector3f toAim( aim.x - position.x, 0.0f, aim.z - position.z );
+    const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
+    const float error = WrapAngle( atan2f( toAim.x, toAim.z ) - atan2f( forward.x, forward.z ) );
+    input.Steering = Clamp( error * -1.6f, -1.0f, 1.0f ); // a growing heading is a left turn
+
+    // The speed each bend ahead allows, plus what can be braked off on the way.
+    float wanted = maxSpeed;
+    constexpr float kStep = 12.0f;
+    for ( float ahead = 0.0f; ahead < 110.0f; ahead += kStep ) {
+        const Vector3f a = PointAt( points, along + ahead );
+        const Vector3f b = PointAt( points, along + ahead + kStep );
+        const Vector3f c = PointAt( points, along + ahead + 2.0f * kStep );
+        const float turn = fabsf( WrapAngle( atan2f( c.x - b.x, c.z - b.z ) - atan2f( b.x - a.x, b.z - a.z ) ) );
+        const bool bEnd = ( c - b ).length() < 1.0f;
+        const float bend = bEnd || turn < 0.03f ? maxSpeed : Max( 5.0f, sqrtf( kLateralGrip * kStep / turn ) );
+        wanted = Min( wanted, sqrtf( bend * bend + 2.0f * kBraking * ahead ) );
+    }
+    if ( fabsf( error ) > 0.6f ) {
+        wanted = Min( wanted, 6.0f );
+    }
+    if ( speed < wanted ) {
+        input.Throttle = Clamp( ( wanted - speed ) * 0.35f, 0.15f, 1.0f );
+    } else {
+        input.Brake = Clamp( ( speed - wanted - 1.0f ) * 0.25f, 0.0f, 1.0f );
+    }
+
+    const bool bOver = carWorld.transformVector( Vector3f( 0.0f, 1.0f, 0.0f ) ).y < 0.4f;
+    stuckTime = speed < 1.0f || bOver || offset > 40.0f ? stuckTime + deltaTime : 0.0f;
+    if ( stuckTime < kStuckSeconds ) {
+        return false;
+    }
+    stuckTime = 0.0f;
+    numResets++;
+    // A little further along each time, or a bad spot would hold the car for ever.
+    const float restart = along + 12.0f;
+    outPosition = PointAt( points, restart );
+    outPosition.y = position.y;
+    const Vector3f next = PointAt( points, restart + 8.0f );
+    outHeading = atan2f( next.x - outPosition.x, next.z - outPosition.z );
+    OTDU_LOG_INFO( "AutoDrive: stuck at %.0f,%.0f (%.0f m off the route%s), back on the route\n", position.x, position.z,
+                   offset, bOver ? ", rolled over" : "" );
+    return true;
+}

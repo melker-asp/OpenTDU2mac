@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/freeride/aircraft.h"
+#include "game/freeride/auto_drive.h"
 #include <unordered_set>
 #include "game/freeride/birds.h"
 #include "audio/ambience_audio.h"
@@ -296,6 +297,7 @@ private:
     GpsGuidance gps;
     // -gpsdrive x,z[,speed] (test): routes to x,z and moves a virtual car
     // along the route at speed m/s (negative: backwards), so every cue fires.
+    AutoDrive autoDrive; // -autodrive (test aid)
     bool bGpsDrive = false;
     bool bGpsDriveStarted = false;
     Vector3f gpsDriveTarget;

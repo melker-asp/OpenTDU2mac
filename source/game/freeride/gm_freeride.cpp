@@ -913,6 +913,7 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
                                   static_cast<uint8_t>( Clamp( blue, 0, 255 ) ) );
         }
     }
+    autoDrive.initialize();
     if ( const char *pDrive = CmdLine::HasArg( "-gpsdrive" ) ? CmdLine::GetArgValue( "-gpsdrive" ) : nullptr ) {
         float x = 0.0f, z = 0.0f, speed = 25.0f;
         const int32_t count = sscanf( pDrive, "%f,%f,%f", &x, &z, &speed );
@@ -8297,6 +8298,14 @@ void GMFreeRide::tick( float deltaTime ) {
             input.Brake = 1.0f;
             input.Steering = 0.0f;
             input.bHandBrake = false;
+        }
+        if ( autoDrive.isActive() && state == eState::Drive ) {
+            Vector3f resetPosition;
+            float resetHeading = 0.0f;
+            if ( autoDrive.tick( mapScreen, carWorld, vehicle.getSpeedKmh(), deltaTime, input, resetPosition,
+                                 resetHeading ) ) {
+                teleportTo( resetPosition, resetHeading, true );
+            }
         }
         vehicle.step( deltaTime, input, collision );
         if ( VehicleWorldCollision::Ghost() ) {
