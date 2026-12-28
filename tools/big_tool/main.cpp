@@ -33,6 +33,14 @@ static std::string HashToString( uint64_t hash ) {
     return text;
 }
 
+// Names come from files: no control characters (escape codes) on the terminal.
+static std::string Printable( std::string text ) {
+    for ( char &c : text ) {
+        c = static_cast<unsigned char>( c ) < 0x20 || c == 0x7f ? '?' : c;
+    }
+    return text;
+}
+
 static bool ParseHash( const std::string &text, uint64_t &outHash ) {
     if ( text.size() != 16 ||
          text.find_first_not_of( "0123456789abcdefABCDEF" ) != std::string::npos ) {
@@ -43,14 +51,21 @@ static bool ParseHash( const std::string &text, uint64_t &outHash ) {
 }
 
 static bool LoadNames( const char *pPath, NameMap &outNames ) {
+    std::error_code ec;
     std::ifstream stream( pPath );
-    if ( !stream ) {
+    if ( !stream || !fs::is_regular_file( pPath, ec ) ||
+         fs::file_size( pPath, ec ) > 64u * 1024u * 1024u ) {
         fprintf( stderr, "error: cannot open the name list '%s'\n", pPath );
         return false;
     }
     std::string line;
     uint32_t numMismatches = 0;
+    bool bFirst = true;
     while ( std::getline( stream, line ) ) {
+        if ( bFirst && line.compare( 0, 3, "\xEF\xBB\xBF" ) == 0 ) {
+            line.erase( 0, 3 ); // UTF-8 byte order mark
+        }
+        bFirst = false;
         while ( !line.empty() && ( line.back() == '\r' || line.back() == ' ' ) ) {
             line.pop_back();
         }
@@ -78,6 +93,27 @@ static bool LoadNames( const char *pPath, NameMap &outNames ) {
     return true;
 }
 
+// Windows opens a device instead of a file for these, whatever the extension.
+static bool IsDeviceName( const std::string &part ) {
+    std::string stem = part.substr( 0, part.find( '.' ) );
+    while ( !stem.empty() && stem.back() == ' ' ) {
+        stem.pop_back();
+    }
+    for ( char &c : stem ) {
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c;
+    }
+    if ( stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+         stem == "conin$" || stem == "conout$" ) {
+        return true;
+    }
+    if ( stem.compare( 0, 3, "com" ) != 0 && stem.compare( 0, 3, "lpt" ) != 0 ) {
+        return false;
+    }
+    const std::string number = stem.substr( 3 ); // superscript digits count too
+    return ( number.size() == 1 && number[0] >= '0' && number[0] <= '9' ) ||
+           number == "\xC2\xB9" || number == "\xC2\xB2" || number == "\xC2\xB3";
+}
+
 // Only plain relative paths: no "..", drive letters, control characters, empty
 // components or names Windows would rewrite. Names are untrusted input.
 static bool IsSafeName( const std::string &name ) {
@@ -94,7 +130,8 @@ static bool IsSafeName( const std::string &name ) {
         const size_t end = name.find_first_of( "/\\", start );
         const std::string part = name.substr( start, end - start );
         // The last test also covers "." and "..".
-        if ( part.empty() || part.back() == '.' || part.back() == ' ' ) {
+        if ( part.empty() || part.back() == '.' || part.back() == ' ' ||
+             IsDeviceName( part ) ) {
             return false;
         }
         if ( end == std::string::npos ) {
@@ -115,43 +152,79 @@ static bool PrepareTarget( const fs::path &root, const fs::path &name, fs::path 
         fs::file_status status = fs::symlink_status( current, ec );
         if ( status.type() == fs::file_type::not_found ) {
             if ( !fs::create_directory( current, ec ) ) {
-                outError = "cannot create the folder '" + current.string() + "'";
+                outError = "cannot create the folder '" + current.u8string() + "'";
                 return false;
             }
             status = fs::symlink_status( current, ec );
         }
         if ( status.type() != fs::file_type::directory ) {
-            outError = "'" + current.string() + "' is not a plain folder";
+            outError = "'" + current.u8string() + "' is not a plain folder";
             return false;
         }
     }
     outTarget = current / name.filename();
-    if ( fs::symlink_status( outTarget, ec ).type() != fs::file_type::not_found ) {
-        outError = "'" + outTarget.string() + "' already exists";
+    const fs::file_type type = fs::symlink_status( outTarget, ec ).type();
+    if ( type != fs::file_type::not_found ) {
+        outError = "'" + outTarget.u8string() +
+                   ( type == fs::file_type::none ? "' cannot be created" : "' already exists" );
         return false;
     }
     return true;
 }
 
+// Creates the file, and fails if anything has that name already ("x").
+static FILE *CreateNewFile( const fs::path &path ) {
+#if defined( _WIN32 )
+    return _wfopen( path.c_str(), L"wbx" );
+#else
+    return fopen( path.c_str(), "wbx" );
+#endif
+}
+
 static bool WriteEntry( BigArchive &archive, const BigEntry &entry, const fs::path &target ) {
-    std::ofstream out( target, std::ios::binary );
     std::vector<uint8_t> chunk( 1024 * 1024 );
+    FILE *pFile = CreateNewFile( target );
+    if ( pFile == nullptr ) {
+        return false;
+    }
     uint32_t position = 0;
-    bool bOk = static_cast<bool>( out );
+    bool bOk = true;
     while ( bOk && position < entry.Size ) {
         const uint32_t size =
             std::min<uint32_t>( entry.Size - position, static_cast<uint32_t>( chunk.size() ) );
         bOk = archive.read( entry, position, chunk.data(), size ) &&
-              out.write( reinterpret_cast<const char *>( chunk.data() ), size );
+              fwrite( chunk.data(), 1, size, pFile ) == size;
         position += size;
     }
-    out.close();
-    if ( !bOk || !out ) {
+    bOk = fclose( pFile ) == 0 && bOk;
+    if ( !bOk ) {
         std::error_code ec;
         fs::remove( target, ec ); // our own half written file
-        return false;
     }
-    return true;
+    return bOk;
+}
+
+enum class ePayload { Unknown, Bank, Xmb };
+constexpr uint32_t kHeadSize = 0x1c;
+
+// What the start of an unmasked payload looks like: a bank has its magic at +8
+// (BankHeader). Shows whether the unmasking is right.
+static ePayload GetPayloadType( const uint8_t *pHead ) {
+    if ( memcmp( pHead, "XMBF", 4 ) == 0 ) {
+        return ePayload::Xmb;
+    }
+    return memcmp( pHead + 8, "KNAB", 4 ) == 0 ? ePayload::Bank : ePayload::Unknown;
+}
+
+static bool HasKnownPayload( BigArchive &archive ) {
+    for ( const BigEntry &entry : archive.getEntries() ) {
+        uint8_t head[kHeadSize] = {};
+        if ( archive.read( entry, 0, head, std::min( entry.Size, kHeadSize ) ) &&
+             GetPayloadType( head ) != ePayload::Unknown ) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static int List( const BigArchive &archive, const NameMap &names ) {
@@ -161,7 +234,7 @@ static int List( const BigArchive &archive, const NameMap &names ) {
         numNamed += it != names.end() ? 1 : 0;
         printf( "%s  %10u  %12llu  %s\n", HashToString( entry.Hash ).c_str(), entry.Size,
                 static_cast<unsigned long long>( entry.Offset ),
-                it != names.end() ? it->second.c_str() : "?" );
+                it != names.end() ? Printable( it->second ).c_str() : "?" );
     }
     printf( "%zu files, %u with a known name\n", archive.getEntries().size(), numNamed );
     return 0;
@@ -185,7 +258,8 @@ static int Extract( BigArchive &archive, const NameMap &names, const char *pOutp
         }
         const BigEntry *pEntry = archive.findHash( hash );
         if ( pEntry == nullptr ) {
-            fprintf( stderr, "error: '%s' is not in the archive\n", item.c_str() );
+            fprintf( stderr, "error: '%s' is not in the archive\n",
+                     Printable( item ).c_str() );
             numFailed++;
         } else if ( std::find( selection.begin(), selection.end(), pEntry ) ==
                     selection.end() ) {
@@ -212,6 +286,11 @@ static int Extract( BigArchive &archive, const NameMap &names, const char *pOutp
         return 1;
     }
 
+    if ( !selection.empty() && !HasKnownPayload( archive ) ) {
+        fprintf( stderr, "warning: no payload has a known signature, this may not be a PC "
+                         "archive\n" );
+    }
+
     uint32_t numWritten = 0;
     for ( const BigEntry *pEntry : selection ) {
         const std::string hash = HashToString( pEntry->Hash );
@@ -226,12 +305,12 @@ static int Extract( BigArchive &archive, const NameMap &names, const char *pOutp
             error = "the entry lies outside of the archive";
         } else if ( !IsSafeName( name ) ) {
             error = "unsafe name '" + name + "'";
-        } else if ( PrepareTarget( root, fs::path( name ), target, error ) &&
+        } else if ( PrepareTarget( root, fs::u8path( name ), target, error ) &&
                     !WriteEntry( archive, *pEntry, target ) ) {
-            error = "cannot write '" + target.string() + "'";
+            error = "cannot write '" + target.u8string() + "'";
         }
         if ( !error.empty() ) {
-            fprintf( stderr, "error: %s: %s\n", hash.c_str(), error.c_str() );
+            fprintf( stderr, "error: %s: %s\n", hash.c_str(), Printable( error ).c_str() );
             numFailed++;
             continue;
         }
@@ -271,21 +350,20 @@ static int Verify( BigArchive &archive, const NameMap &names ) {
             sorted.push_back( &entry );
         }
 
-        // The start of the payload shows whether the unmasking is right: a bank
-        // carries its magic at +8 and its own size at +0x18 (BankHeader).
-        uint8_t head[0x1c] = {};
-        const uint32_t headSize = std::min<uint32_t>( entry.Size, sizeof( head ) );
+        uint8_t head[kHeadSize] = {};
+        const uint32_t headSize = std::min( entry.Size, kHeadSize );
         if ( !archive.read( entry, 0, head, headSize ) ) {
             report( entry, "cannot be read" );
             continue;
         }
-        if ( memcmp( head, "XMBF", 4 ) == 0 ) {
+        const ePayload type = GetPayloadType( head );
+        if ( type == ePayload::Xmb ) {
             numXmb++;
-        } else if ( memcmp( head + 8, "KNAB", 4 ) == 0 ) {
-            numBanks++;
+        } else if ( type == ePayload::Bank ) {
+            numBanks++; // it also states its own size
             const uint32_t bankSize = head[0x18] | ( head[0x19] << 8 ) | ( head[0x1a] << 16 ) |
                                       ( static_cast<uint32_t>( head[0x1b] ) << 24 );
-            if ( headSize < sizeof( head ) || bankSize != entry.Size ) {
+            if ( headSize < kHeadSize || bankSize != entry.Size ) {
                 report( entry, "the bank header states another size" );
             }
         }
@@ -316,14 +394,15 @@ static int Verify( BigArchive &archive, const NameMap &names ) {
             static_cast<unsigned long long>( numUnused ) );
     printf( "%u banks (KNAB), %u XMB, %u names known, %u entries not 4 byte aligned\n",
             numBanks, numXmb, numNamed, numUnaligned );
-    if ( numBanks + numXmb == 0 && !entries.empty() ) {
-        printf( "WARNING no payload has a known signature: the payload key may be wrong\n" );
+    if ( numBanks + numXmb == 0 && totalSize > 0 ) {
+        numErrors++;
+        printf( "ERROR no payload has a known signature: not a PC archive?\n" );
     }
     printf( numErrors == 0 ? "OK\n" : "FAILED: %u errors\n", numErrors );
     return numErrors == 0 ? 0 : 1;
 }
 
-int main( int argc, char **argv ) {
+static int Run( int argc, char **argv ) {
     if ( argc < 3 ) {
         return Usage();
     }
@@ -373,4 +452,13 @@ int main( int argc, char **argv ) {
         return Extract( archive, names, pOutput, bAll, only );
     }
     return command == "list" ? List( archive, names ) : Verify( archive, names );
+}
+
+int main( int argc, char **argv ) {
+    try {
+        return Run( argc, argv );
+    } catch ( const std::exception &e ) { // out of memory, a name the system refuses
+        fprintf( stderr, "error: %s\n", e.what() );
+        return 1;
+    }
 }

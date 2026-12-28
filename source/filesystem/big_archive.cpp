@@ -95,7 +95,7 @@ uint64_t BigPathHash( const std::string &path ) {
 
 bool BigArchive::open( const std::filesystem::path &path, std::string &outError ) {
     entries.clear();
-    hashToIndex.clear();
+    hashIndex.clear();
     dataSize = 0;
     if ( stream.is_open() ) {
         stream.close();
@@ -122,16 +122,16 @@ bool BigArchive::open( const std::filesystem::path &path, std::string &outError 
     std::error_code ec;
     const uint64_t mapSize = std::filesystem::file_size( mapPath, ec );
     if ( ec ) {
-        outError = "cannot open the index '" + mapPath.string() + "'";
+        outError = "cannot open the index '" + mapPath.u8string() + "'";
         return false;
     }
     dataSize = std::filesystem::file_size( dataPath, ec );
     if ( ec ) {
         dataSize = 0;
-        outError = "cannot open the archive '" + dataPath.string() + "'";
+        outError = "cannot open the archive '" + dataPath.u8string() + "'";
         return false;
     }
-    if ( mapSize > 256u * 1024u * 1024u ) { // the retail ones are well under 1 MB
+    if ( mapSize > 16u * 1024u * 1024u ) { // the retail ones are well under 1 MB
         outError = "the .map is far too large to be an index";
         return false;
     }
@@ -143,20 +143,20 @@ bool BigArchive::open( const std::filesystem::path &path, std::string &outError 
                         static_cast<std::streamsize>( buffer.size() ) );
     }
     if ( !mapStream ) {
-        outError = "cannot read the index '" + mapPath.string() + "'";
+        outError = "cannot read the index '" + mapPath.u8string() + "'";
         return false;
     }
     if ( !parseMap( buffer, outError ) ) {
         entries.clear();
-        hashToIndex.clear();
+        hashIndex.clear();
         return false;
     }
 
     stream.open( dataPath, std::ios::binary );
     if ( !stream ) {
         entries.clear();
-        hashToIndex.clear();
-        outError = "cannot open the archive '" + dataPath.string() + "'";
+        hashIndex.clear();
+        outError = "cannot open the archive '" + dataPath.u8string() + "'";
         return false;
     }
     return true;
@@ -173,6 +173,22 @@ bool BigArchive::parseMap( const std::vector<uint8_t> &buffer, std::string &outE
     }
     if ( buffer[4] != 1 || buffer[5] != 1 ) {
         outError = "the .map has an unsupported version";
+        return false;
+    }
+    // The XMB reader copies a name for every type record, so a small crafted file
+    // could make it use gigabytes. The retail schema takes about 200 bytes each.
+    auto readHeader = [&]( size_t offset ) -> uint32_t {
+        const uint8_t *p = buffer.data() + offset;
+        const bool bBigEndian = buffer[8] == 0 && buffer[9] == 0;
+        return bBigEndian ? ( uint32_t( p[0] ) << 24 | p[1] << 16 | p[2] << 8 | p[3] )
+                          : ( uint32_t( p[3] ) << 24 | p[2] << 16 | p[1] << 8 | p[0] );
+    };
+    const uint32_t stringsOffset = readHeader( 0x08 );
+    const uint32_t typesOffset = readHeader( 0x0c );
+    const uint32_t dataOffset = readHeader( 0x10 );
+    if ( stringsOffset > typesOffset || typesOffset > dataOffset ||
+         dataOffset - stringsOffset > 8192 ) {
+        outError = "the .map is damaged (bad XMB header)";
         return false;
     }
     // The XMB reader takes the byte order from the header and the field layout
@@ -216,7 +232,7 @@ bool BigArchive::parseMap( const std::vector<uint8_t> &buffer, std::string &outE
     }
 
     entries.resize( numFiles );
-    hashToIndex.reserve( numFiles );
+    hashIndex.reserve( numFiles );
     for ( uint32_t i = 0; i < numFiles; i++ ) {
         BigEntry &entry = entries[i];
         entry.Hash = document.readU64( hashesOffset + i * 8 );
@@ -229,14 +245,16 @@ bool BigArchive::parseMap( const std::vector<uint8_t> &buffer, std::string &outE
                        "format is supported";
             return false;
         }
-        hashToIndex.emplace( entry.Hash, i );
+        hashIndex.emplace_back( entry.Hash, i );
     }
+    std::sort( hashIndex.begin(), hashIndex.end() ); // first of a duplicate wins
     return true;
 }
 
 const BigEntry *BigArchive::findHash( uint64_t hash ) const {
-    auto it = hashToIndex.find( hash );
-    return it != hashToIndex.end() ? &entries[it->second] : nullptr;
+    auto it = std::lower_bound( hashIndex.begin(), hashIndex.end(),
+                                std::make_pair( hash, uint32_t( 0 ) ) );
+    return it != hashIndex.end() && it->first == hash ? &entries[it->second] : nullptr;
 }
 
 bool BigArchive::read( const BigEntry &entry, uint32_t position, void *pOutBuffer,

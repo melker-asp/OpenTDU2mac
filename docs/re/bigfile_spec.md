@@ -45,7 +45,7 @@ of the 360 `bigfile0.map` `[DATA]`.
 * The key restarts at each entry `[DATA]`: 5,503 entries are not 4 byte aligned, and in `bigfile_EU_1` 3,621 banks
   are recognised that way against 987 with a key running from the start of the file.
 * The PS3 archives use the same `.map` but their payloads are not masked `[DATA]` (`bigfile0.big`). Not supported;
-  `verify` warns that it recognises no payload.
+  `verify` fails because it recognises no payload.
 
 ## Checking an archive
 

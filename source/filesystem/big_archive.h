@@ -46,8 +46,8 @@ public:
     bool readFile( const BigEntry &entry, std::vector<uint8_t> &outBuffer );
 
 private:
-    std::vector<BigEntry> entries;                      // .map order
-    std::unordered_map<uint64_t, uint32_t> hashToIndex; // first one wins
+    std::vector<BigEntry> entries;                         // .map order
+    std::vector<std::pair<uint64_t, uint32_t>> hashIndex; // hash -> entry, sorted
     std::ifstream stream;
     std::mutex streamMutex;
     uint64_t dataSize = 0;

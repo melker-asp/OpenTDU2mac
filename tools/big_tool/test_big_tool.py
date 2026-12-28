@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -93,6 +94,8 @@ class BigToolTest(unittest.TestCase):
     def run_tool(self, *args):
         result = subprocess.run([TOOL, *map(str, args)], capture_output=True, text=True, timeout=60)
         self.assertIn(result.returncode, (0, 1, 2), "crashed: %r" % result)
+        for text in ("Sanitizer", "runtime error"):  # a sanitizer build can exit with 1 too
+            self.assertNotIn(text, result.stderr)
         return result
 
     def build(self, files, gap=0, **options):
@@ -241,6 +244,35 @@ class BigToolTest(unittest.TestCase):
         self.map.write_bytes(make_map([(1, 1, 0), (2, 1, 1)], num_hashes=1))
         self.assert_fails(self.run_tool("verify", self.big), "1 hashes, 2 files")
 
+    def test_crafted_index_is_cheap(self):
+        # One long name shared by thousands of type records: used to take gigabytes.
+        self.big.write_bytes(bytes(100))
+        names, records = b"N" * 60000, struct.pack(">II", 0x00020004, 0) * 40000
+        types_at = 28 + len(names)
+        self.map.write_bytes(b"XMBF\x01\x01\0\0" + struct.pack(
+            ">5I", 28, types_at, types_at + len(records), 0, 0) + names + records)
+        self.assert_fails(self.run_tool("verify", self.big), "bad XMB header")
+        # Hashes that all fell into one bucket of a hash table: used to take minutes.
+        self.map.write_bytes(make_map([(i * 172933 * 1024, 0, 0) for i in range(1, 100001)]))
+        start = time.monotonic()
+        self.run_tool("list", self.big)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_unknown_payloads(self):
+        self.build({"a.bnk": make_bank(64)})
+        self.big.write_bytes(make_bank(64))  # not masked, like the PS3 archives
+        self.assert_fails(self.run_tool("verify", self.big), "no payload has a known signature")
+        result = self.run_tool("extract", self.big, self.out, "-all")
+        self.assertIn("may not be a PC archive", result.stderr)
+
+    def test_name_list_oddities(self):
+        self.build({"a.bnk": make_bank(64), "b\x1b[31m.bnk": b"x"})
+        self.names.write_bytes(b"\xef\xbb\xbfa.bnk\r\nb\x1b[31m.bnk\r\n\xff\xfe.bnk\r\n")
+        result = self.run_tool("list", self.big, "-names", self.names)
+        self.assertIn("2 with a known name", result.stdout)
+        self.assertNotIn("\x1b", result.stdout)
+        self.assert_fails(self.run_tool("list", self.big, "-names", self.dir), "cannot open the name list")
+
     def test_overlap_duplicate_and_bank_size(self):
         self.big.write_bytes(bytes(100))
         self.map.write_bytes(make_map([(1, 20, 0), (2, 20, 10)]))
@@ -258,7 +290,7 @@ class BigToolTest(unittest.TestCase):
 
     def test_offset_above_2_gb(self):
         payload, offset = make_bank(4000), 0xC0000001
-        with open(self.big, "wb") as f:  # sparse, takes no real space
+        with open(self.big, "wb") as f:  # sparse on macOS and Linux
             f.seek(offset)
             f.write(mask(payload))
         self.map.write_bytes(make_map([(path_hash("far.bnk"), len(payload), offset)]))
@@ -273,7 +305,8 @@ class BigToolTest(unittest.TestCase):
 
     def test_unsafe_names(self):
         for name in ("../evil.bnk", "a/../../evil.bnk", "a/..", "..", "a//b.bnk", "c:/evil.bnk",
-                     "a/b.bnk:stream", "a/./b", "a/b.", "a/... /b", "a/\x01b"):
+                     "a/b.bnk:stream", "a/./b", "a/b.", "a/... /b", "a/\x01b",
+                     "con", "a/nul.bnk", "aux/x.bnk", "com1.txt", "lpt1 .bnk", "conin$", "a/b*.bnk"):
             with self.subTest(name=name):
                 self.build({name: b"evil"})
                 before = self.snapshot()
