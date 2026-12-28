@@ -72,6 +72,7 @@ and search for `Mod`:
 | `Mod file '...' is new: the game has no file of that name` | Fine for new songs and the like. For a car or a texture the name or the folder is probably wrong. |
 | `Mod overlay: '...' -> '...'` | The game has just read this file from the mod. |
 | `Mod file '...' is not used: ...` | Something is wrong with the file; the reason follows. The game uses its own file instead. |
+| `Bank '...' holds the model '458_italia', used as 'california'` | Fine: the mod shows another car in this car's place. |
 | `Mod package '...' is not enabled` | Its name is not in `enabled.txt`. |
 
 ## Your own music
@@ -91,5 +92,6 @@ station's logo.
 - **Online mods.** The Mac version has no online play.
 - **Changes to what is not rebuilt yet.** The mod's file is read, but a part of the game that is missing cannot show it.
 
-A damaged file with the right shape can still look strange in the game. If something is wrong after installing a mod,
+The game does not crash on a file that is empty, cut off or cannot be read: it says so in the log and uses its own. But
+a file with only a few wrong numbers in it can look strange in the game. If something is wrong after installing a mod,
 start once with `-nomods`; if that helps, take the mods out one at a time.
