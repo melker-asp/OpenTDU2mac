@@ -92,6 +92,7 @@ station's logo.
 - **Online mods.** The Mac version has no online play.
 - **Changes to what is not rebuilt yet.** The mod's file is read, but a part of the game that is missing cannot show it.
 
-The game does not crash on a file that is empty, cut off or cannot be read: it says so in the log and uses its own. But
-a file with only a few wrong numbers in it can look strange in the game. If something is wrong after installing a mod,
+The game should not crash on a mod file that is empty, cut off or cannot be read: it says so in the log and uses its own
+file. (For music and radio songs there is no replacement: a broken one is silent.) But a file with only a few wrong
+numbers in it is used, and can look strange. If something is wrong after installing a mod,
 start once with `-nomods`; if that helps, take the mods out one at a time.
