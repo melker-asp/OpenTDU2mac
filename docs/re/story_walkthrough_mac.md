@@ -1,0 +1,141 @@
+# Story walkthrough: from LOGIN to the finale (Mac, session `story`)
+
+What a new player meets, step by step, and where the port stops. Tags: `[CODE]` readable code of the Steam
+`TestDrive2.exe` (addresses are of that exe; they differ from the `FUN_...` names in the older specs),
+`[DATA]` game files, `[MEAS]` a run of the port, `[INF]` inferred, `[ENC]` in the encrypted band (not read).
+
+"Before" is the tree at 2e01007, "now" is this branch.
+
+## 1. The retail step machine [CODE]
+
+One function (0xadd930, jump table 0xadf390) runs the story. Events: 0xc0c0 enter, 0xc0c1 tick, 0xc0c2 leave.
+The step is a field of the profile (+0x4c). When the game starts, state -1 enters the saved step (0xadd959).
+
+| step | name | ends when |
+|---|---|---|
+| 0 | Avatar choice / First WalkMode | the garage is chosen |
+| 1 | First Garage | the car leaves the garage |
+| 2 | First Freeride | 90 s |
+| 3 | Meeting Tess | the scene ends (callback 0xadd080: 3 -> 4) |
+| 4 | Driving Tess | the mission TESSEVEN is done |
+| 5 / 6 | Solar Crown exterior / interior | the scenes end (5 -> 6, 6 -> 7) |
+| 7 | Used Car Dealer | a car is bought and C_EXPLAIN_FROG ends |
+| 8 | Tuto FROG | a F.R.I.M. bank, or the third time the gauge falls to 0, or 300 s (0xadd420) |
+| 9 | Go Home | the player goes into the caravan (mode 9); this step is not written to the profile |
+| 10 | Home sweet home : Caravan | back in the car (0xadec0a): goal 4036, GPS to the school `ERS_C` |
+| 11 | Done | - (free game) |
+| 12 | Hawai First Freeride | under 40 m from the house `EPH_L0A` (0xadf046); after 300 s it starts again |
+| 13 | Igloo First Intro | the scene C_IGLOO ends (callback: 13 -> 11) |
+
+Step 12 is entered by the first landing on Hawaii (0x987f70): C_FIRST_TAKE_OFF, the house `EPH_L0A` is given
+and becomes the home, C_FIRST_LANDED (CINE kind 0x29), then 0x9880c0 -> step 12.
+
+## 2. The path of a new player
+
+"Before" and "now" are the port. Evidence is a headless run (`-no3d -fixedtimestep -noaudio`, scripted presses)
+and its log line, `[MEAS]` unless it says otherwise. The old build was run for: new profile, garage, restart at step 5,
+step 8, step 10, `-newgame` over a save, and a failing write. The other "before" cells are read from its code.
+
+| step | before (2e01007) | now | evidence | verdict now |
+|---|---|---|---|---|
+| LOGIN, new profile | works | the same | `-newprofile -playername StoryA`: `LOGIN: profile named 'StoryA' (saved)` | works |
+| 0 avatar choice | the choice works | the same | `-newprofile`: `AVATAR_CHOICE: avatar 1 validated (male, caucasian) -> AVT_Male_Intro`. The walk to Tess and to the garage door was not scripted, so this part was not run to its end | works up to the choice; the rest **not tested** here |
+| 1 garage | works; the walk to the car was skipped here with `-fwmseated` | the same | `-storystep 1 -fwmseated -fwmoutro`: `FIRST_WM: end of the garage, story step 2` | works |
+| 1 -> 2 start money | **never paid**: the garage wrote step 2 itself and FREERIDE only pays below 2 | $27,000 | before: `end of the garage, story step 2`, save `money = 0`; now `FREERIDE: story start money +$27000 (now $27000)` | works |
+| 2 first drive | works (90 s, then the white flash and the dream) | the same | `-storytime 5`: `step 2` -> `CINVIEWER: playing 'C_MEETING_TESS'` | works partly: the knock and the wake-up scene are off by default (`-wakeup`) |
+| 3 meeting Tess | C_MEETING_TESS plays as the dream | the same | `CINVIEWER: end of 'C_MEETING_TESS' after 66.7 s` | works |
+| 4 driving Tess | works; at 0 the clock stops and the drive goes on `[INF]` | the same | started 500 m from the goal, driven with `-autodrive`: `story step 4 Driving Tess: finish gate (9957.2, 9.8, 14856.5) ... passenger Tess`, `Driving Tess done with 199.4 s left -> story step 5` | works |
+| 5 / 6 Solar Crown | the scenes play, but **a restart at 5, 6 or 7 went to a plain drive and the story never went on** | the saved step is entered again | save at step 5: `LOGIN: progression found (... step 5) -> continue in mode 12`, then `C_SOLAR_CROWN_E -> step 6`, `C_SOLAR_CROWN_I -> step 7 (SHOP)`. Before: `-> continue`, then `FREERIDE: driving from (36008...)` | works |
+| 7 used car dealer | **first hard stop**: $0, the cheapest car is $15,000 and the story's shop has no way out without a car | $27,000, the car is bought | `SHOP: eval Ford Mustang FastBack: 24500 <= money 27000`, `bought ... for 24500, money 2500`, `end of C_EXPLAIN_FROG -> FREERIDE, story step 8` | works |
+| 7 -> 8 the bought car | only in `Garage`, which is not saved; the drive went on in the first car | in the save and driven | `FREERIDE: driving the profile's car 371 'Mustang_Fastback_68'`; the save has `cars_owned = 371`, also after a restart | works |
+| 8 Tuto FROG | **never ended** | ends as in the exe: bank / third lost chain / 300 s | `-riskdemo`: `Risk: bank at level 1 -> $100`, `step 8 'Tuto FROG' done (banked) -> step 9`; `-frogtime 5`: `done (time)` | works partly: no Todd in the car, no voices, no C_INSTALL_FROG |
+| 9 go home | the drive to the caravan existed, but 8 never led to it | reached from 8 | `step 9 'Go Home': GPS to the caravan (10514, 15743), route 260 m` | works |
+| 10 caravan | **stayed at 10** | -> 11 when the player is back in the car, GPS to the school | walked out of the door: `left EPH_L0C_1254I`, `back in the car`, `step 10 -> 11`; after a restart: `step 10 -> 11 'Done': GPS to the Classic Racing School (11628, 15895)` | works |
+| 11 free game | - | - | sections 4 and 5 | - |
+| first flight to Hawaii | arrival at the airport, no house, no step 12 | the beach hut is given and is the home, step 12 | `-travelto hawai`: `House: granted 'Mokuleia shack'`, `step 12 'Hawai First Freeride': GPS to EPH_L0A, route 5363 m` | works partly: C_FIRST_TAKE_OFF, C_FIRST_LANDED, Marco and his car, and the 300 s restart are missing |
+| 12 -> 13 -> 11 | 13 was never left | under 40 m -> C_IGLOO -> 11 | `step 12 -> 13 'Igloo First Intro' (13 m from the house)`, `CINE: kind 43, C_IGLOO`, `end of C_IGLOO`, `(story step 11)`; the save then has `story_step = 11` | works |
+| finale | the last cup pays its money, no scene, no credits | the same | section 6; read from the code, the Hawaii cup was not run | **stops** |
+
+The whole chain in one save, without `-storystep`: LOGIN with a save at step 1 -> garage -> $27,000 -> C_MEETING_TESS -> Tess driven to the gate -> Solar Crown -> Mustang bought -> FROG -> 1.3 km driven to the caravan -> `step 9 -> 10`; a restart gave `step 10 -> 11`. Shortened by `-fwmseated -fwmoutro -storytime 5 -frogtime 5 -shopaim 0 -tp 10060,14960 -autodrive ...`. `[MEAS]`
+
+## 3. The stops, in the order they hit a new player
+
+**The first hard stop was step 7**, the used car dealer, for everybody who came through the garage.
+
+1. No start money -> stuck at the dealer. Fixed. A save that is already past step 2 with too little money gets
+   the same $27,000 at the dealer (save at step 7 with $0: `SHOP: no car within reach, story start money $27000`).
+2. A restart at step 1, 5, 6 or 7 lost the story. Fixed (LOGIN enters the saved step, as 0xadd959).
+3. The bought car was lost. Fixed.
+4. Step 8 never ended, so no caravan and no phone calls (they need step 10). Fixed.
+5. Step 10 never became 11 and nothing pointed to the school. Fixed.
+6. Hawaii gave no house, and 13 stayed. Fixed.
+7. **The finale and the credits are not played. Open**, section 6. This is now the first thing a player misses that
+   belongs to the end of the story; it does not block anything.
+
+Not checked by a person at the wheel: the drives themselves (steps 2, 4, 9, every race). The headless runs jump to
+the goal or use `-autodrive`, `-licensewarp` and `-licenseforce`.
+
+## 4. After step 11: licences, championships, duels, cup
+
+| part | original | port now | evidence | verdict |
+|---|---|---|---|---|
+| Racing schools | 8 licences (Ibiza A7/A6, B4, C4; Hawaii A5/A4, A3/A2, A1, B3, C3), tests in order `[DATA]` | all tests can be started; best times saved; the desk in the school was not used here | save with RSC4T01..05 passed, `-licensetest RSC4T06 -licenseforce pass`: `licence C4 obtained`, result screen `licence C4 6/6` | works (the pass was forced; not driven) |
+| School first intro | CINE kinds 5 / 6 / 7 `[CODE]` | not played | - | missing, does not stop |
+| Hawaii licences and championships | the same tables `[DATA]` | the same code as Ibiza | not run | not tested |
+| Championship opens with its licence | rule not readable `[ENC]` | needs the licence of its class `[INF]` | with C4: `'Championship: Sant Antoni' ... open`, the others `locked - You need the A7 licence` | works |
+| "high" championship | - | needs the first one of its class `[INF]` | `locked - Complete Championship: Sant Antoni first` | works |
+| A race | placing against opponents | `R` races: opponents, only 1st place wins, points per championship; `T` races: the time | `-licensetest CHC4A06T -licensewarp`: `race CHC4A06T won, money now $52000`, then Miami rings (`RIVAL_C4`) | works (warped through the gates, not driven); the standings screen is missing |
+| `S` races (speed) | a speed score | not runnable; the championship completes without them | licenses_spec 5 | works partly, does not stop |
+| `A` races (speedtrap) | a score at the traps | finish inside the time limit | licenses_spec 5, `license_test.h`; not run | works partly |
+| Championship intro / podium | CINE kinds 8..0x17, 0x18..0x27 `[CODE]` | not played | - | missing, does not stop |
+| Duel | after the championship of the class | the same; scene, race, reward car | `-duelnow C4 -licenseforce pass`: `C_DUEL_C4H_INTRO`, `race duelc4a result Passed  1st of 2`, `Duel won against Miami Harris`, `C_DUEL_C4H_WIN`, back in the drive | works |
+| Ibiza cup | after every championship | opens when all are complete | with every race passed: `'Cup : Ibiza area 1' ... open`; last race: `championship 'Cup : Ibiza area 1' complete (+$1000000)`, achievement 'King of Ibiza' | works, without its scene C_WIN_CUP_1 |
+| Hawaii cups | two cups, the second is the end of the game | the same rules, `[INF]` | not run | not tested |
+
+`-duelnow` without `-licenseforce` plays the intro again and again: the flag fires in every new FREERIDE, it is not a
+bug in the game.
+
+## 5. Houses, Jane, casino, travel
+
+| part | port now | evidence | verdict |
+|---|---|---|---|
+| Caravan | given at step 10 as the home; go in, go out | `-enterhouse EPH_L0C_1254I`: `house 'EPH_L0C_1254I' -> living room`, `left 'EPH_L0C_1254I'` | works |
+| Home house | the caravan took the home back at every start, also from the Hawaii house. Fixed: it is given once | after the igloo run the save has `home_house = EPH_L0A_1276`; before the fix the next line was `House: 'EPH_L0C_1254I' is now the home house` | works |
+| Buying a house | realtor | houses_spec | not tested in this session |
+| Jane's mission | starts, the drive to the off-road school | `-janequest finish`: `Jane event: start ... finish (17178.1, 129.5, 18110.2)`; with `-autodrive` the GPS said `arrived`, but the car stopped beside the finish gate and the event was not closed in the run (the police then stopped the car) | works partly |
+| Casino | the hall loads, 6 slot machines, roulette, poker, bar, cashier | `-gm CASINO`: `CasinoInterior: walking 'hall'` | the hall works; the games were not played in this session; the online modes are not there |
+| Airport | open from the start | - | works, but the original opens it at global level 10 with the call HAWAI_CALL `[CODE]`; the port rings after 20 minutes `[INF]` |
+
+## 6. Large pieces, not started: to agree on first
+
+Estimates are for one agent session with testing; all of them need somebody to look at the result.
+
+| piece | where in the port | data / code | estimate |
+|---|---|---|---|
+| **The finale**: cup scenes, C_WIN_GAME, credits | `gm_freeride.cpp` where the cup completes (`championship ... complete`), a `CinViewerRequest` as `playDuelScene` does, and the way back to the drive | `scenarics/cinematics/cups/cup_win.bnk`: Ibiza cup C_WIN_CUP_1 at ECD_FERR (21796, 24188), Hawaii cup 1 C_WIN_CUP_2 at EPH_L5Y (41513, 19129), Hawaii cup 2 **C_WIN_GAME** at ETUN_H (61749, 44748) (0xd5f26f, 0xd61131). Credits: kind 4, C_GENERIQUE; who asks for it was not found | 0.5 - 1 day |
+| First flight: C_FIRST_TAKE_OFF, C_FIRST_LANDED, Marco as passenger | `startHawaiFirstFreeride`, `gm_cine.cpp` | `isl_firstlanded.bnk`, kind 0x29; 0x987f70, 0xadf046 | 0.5 - 1 day |
+| FROG lesson: Todd in the car, his lines, C_INSTALL_FROG | `startFrogTutorial`, `SeatedAvatar` as for Tess and Jane | `estol_b.bnk`; the wait for the voice in 0xadd420 | 0.5 day |
+| School intros, championship intros and podiums | `gm_cine.cpp` kind table | kinds 5..7, 8..0x17, 0x18..0x27; `scenarics/cinematics/{asphalt,dirt,classic}/sta_*` | 1 - 2 days |
+| `S` and `A` race scoring | `license_test.cpp`, HUD | `.ig2` gates; the retail scoring is `[ENC]`, so the rule must be measured in the original | 1 - 2 days |
+| The standings screen after a race | `RaceOpponents`, `RESULTS.vmf` (`quit_rankings`) | opponents_spec 6 | 0.5 - 1 day |
+| Airport from level 10 | `phone_calls.cpp`, the airport spot | HAWAI_CALL rule | 1 - 2 hours, but it closes something that is open today: the owner decides |
+| Online casino modes, clubs | - | casino_spec 8 | large, needs a server |
+
+## 7. Saving
+
+| check | before | now | evidence |
+|---|---|---|---|
+| A new profile is saved | yes | yes | `Profile: saved '...' (new profile)` |
+| A restart goes on at the right step | only for steps 2-4 and 8+ | every step | save at 5, 7, 11; the chain save at step 10 came back with the bought car and went on to 11 |
+| Two profiles do not mix | the save: yes. The licence photo was one file for all, and `-newgame` / `-newprofile` over a loaded game kept its money, cars and step | one photo per save folder; a new game starts empty and the old save is kept as `<save>.old` | `-newgame` over a save at step 11 with $99,999: before, the save still had step 11 and $99999 while the avatar was chosen; now `step 0, money 0`, and the `.old` file has the old values; about twenty runs with a `-savefile` each kept their own name, step and money. The photo path was not run, only read |
+| A save that fails half way | **the old save was destroyed**: the short file was renamed over it and the log said `saved` | the old save is kept, a warning is logged | file size limit of 1024 bytes, as a full disk: before `save size 1024, last line cut`; now `writing '...profile.sav.tmp' failed, the old save is kept`, file unchanged |
+| A half `.tmp` left by a crash | is overwritten, never read | the same | the same run, with a broken `.tmp` beside the save |
+
+Not covered: a power cut right after the rename (the file is not `fsync`ed).
+
+## 8. Test commands
+
+`-newprofile -playername X -savefile <file>` (new game), `-savefile <file>` (continue), `-storystep N`, `-storytime s`,
+`-frogtime s` (new), `-fwmseated -fwmoutro`, `-shopaim n`, `-riskdemo -riskevent`, `-travelto hawai`,
+`-licensetest <race> -licenseforce pass | -licensewarp`, `-duelnow C4`, `-janequest finish`, `-enterhouse <spot>`,
+`-gm CASINO`, `-loglicenses`.
