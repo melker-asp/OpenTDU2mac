@@ -25,13 +25,22 @@ bool Texture2DB::parse( const uint8_t *pFile, uint32_t fileSize ) {
     Width = header.Width;
     Height = header.Height;
     Depth = Max<uint32_t>( header.Depth, 1u );
-    NumMips = Max<uint32_t>( header.NumMipmap, 1u );
+    // A damaged header: Direct3D 9 stops at 8192 texels, which has 14 mips. The
+    // sizes below cannot run over with that.
+    if ( Width > 8192 || Height > 8192 || Depth > 1024 ) {
+        return false;
+    }
+    NumMips = Clamp<uint32_t>( header.NumMipmap, 1u, 14u );
     Flags = header.Flags;
     Format = header.Format;
 
     const uint32_t texelOffset = headerOffset + sizeof( Texture2DBHeader );
     pTexels = pFile + texelOffset;
     TexelsSize = fileSize - texelOffset;
+
+    if ( static_cast<uint64_t>( CalcMipSize( Width, Height, Format ) ) * Depth > TexelsSize ) {
+        return false;
+    }
 
     // Clamp the mip chain to the available data.
     uint32_t total = 0;

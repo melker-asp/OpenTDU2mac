@@ -95,7 +95,7 @@ void Render2DM::parseMaterial( const uint8_t *pPayload, uint32_t payloadSize ) {
 
     // Parameter descriptors, then their values.
     uint32_t offset = kParametersOffset;
-    while ( offset >= 0x330 && !IsParameterDesc( pPayload + offset ) && offset + 16 <= payloadSize &&
+    while ( offset >= 0x330 && offset + 16 <= payloadSize && !IsParameterDesc( pPayload + offset ) &&
             offset < kParametersOffset + 0x80 ) {
         offset += 16;
     }
