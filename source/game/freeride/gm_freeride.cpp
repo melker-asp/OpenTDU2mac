@@ -6470,7 +6470,8 @@ void GMFreeRide::tickFrogTutorial( float deltaTime ) {
     if ( !bFrogEnding ) {
         // Todd's remarks, in the order of the retail's tests: the level can be banked (it interrupts), a crash with a
         // running gauge, the gauge up by more than 20, the car standing still (once per stop) [CODE].
-        const bool bStopped = vehicle.getSpeedKmh() < 1.0f;
+        const float speed = vehicle.getSpeedKmh();
+        const bool bStopped = speed < 4.0f; // a parked car reads up to 3 km/h
         if ( risk.isBanking() ) {
             if ( !bFrogBankSaid ) {
                 sayFrog( "06", 2 );
@@ -6491,7 +6492,7 @@ void GMFreeRide::tickFrogTutorial( float deltaTime ) {
                 bFrogStopSaid = true;
             }
         }
-        bFrogStopSaid = bFrogStopSaid && bStopped;
+        bFrogStopSaid = bFrogStopSaid && speed < 15.0f; // said again only after a drive [INF: the speeds]
         if ( lastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
             frogLostChains++;
             OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
