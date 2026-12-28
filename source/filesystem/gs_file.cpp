@@ -1,6 +1,9 @@
 #include "shared.h"
 #include "gs_file.h"
 
+#include "big_archive.h"
+#include "core/path_utf8.h"
+
 #include "system/cmd_line.h"
 
 #include <SDL3/SDL_filesystem.h>
@@ -87,6 +90,41 @@ bool GSFile::findGameRoot() {
     return false;
 }
 
+// Mounts every .map / .big pair of the game root. The names are searched from the
+// last to the first, so an update archive ("TDU2v*") would win over the base
+// ones ("bigfile_*") [INF]; the five retail Steam archives share no entry [DATA].
+void GSFile::mountArchives() {
+    if ( CmdLine::HasArg( "-nobigfiles" ) ) {
+        return;
+    }
+    std::vector<std::filesystem::path> maps;
+    std::error_code ec;
+    for ( const auto &entry : std::filesystem::directory_iterator( gameRoot, ec ) ) {
+        if ( ToLower( PathToUtf8( entry.path().extension() ) ) == ".map" ) {
+            maps.push_back( entry.path() );
+        }
+    }
+    std::sort( maps.begin(), maps.end(), []( const auto &a, const auto &b ) {
+        return ToLower( PathToUtf8( a.filename() ) ) > ToLower( PathToUtf8( b.filename() ) );
+    } );
+    size_t numEntries = 0;
+    for ( const std::filesystem::path &map : maps ) {
+        MountedArchive mounted;
+        mounted.Name = PathToUtf8( map.stem() );
+        mounted.pArchive = std::make_unique<BigArchive>();
+        std::string error;
+        if ( !mounted.pArchive->open( map, error ) ) {
+            OTDU_LOG_WARN( "Bigfile '%s' ignored: %s\n", mounted.Name.c_str(), error.c_str() );
+            continue;
+        }
+        numEntries += mounted.pArchive->getEntries().size();
+        archives.push_back( std::move( mounted ) );
+    }
+    if ( !archives.empty() ) {
+        OTDU_LOG_INFO( "Bigfiles: %zu archives, %zu files\n", archives.size(), numEntries );
+    }
+}
+
 bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
     GameSystem::initialize( pInstance );
 
@@ -97,6 +135,7 @@ bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
         return false;
     }
     OTDU_LOG_INFO( "Game root: '%s'\n", gameRoot.string().c_str() );
+    mountArchives();
 
     // -userdata <path> / OTDU2_USER_DIR: override the save and settings folder.
     // SDL_GetPrefPath() returns a single folder per user, shared by every copy
@@ -281,54 +320,7 @@ std::optional<std::filesystem::path> GSFile::resolvePath( const char *pPath ) {
     return resolved;
 }
 
-bool GSFile::fileExists( const char *pPath ) {
-    auto resolved = resolvePath( pPath );
-    std::error_code ec;
-    return resolved.has_value() &&
-           std::filesystem::is_regular_file( *resolved, ec );
-}
-
-bool GSFile::loadFile( const char *pPath,
-                       void **ppOutBuffer,
-                       uint32_t *pOutSize ) {
-    *ppOutBuffer = nullptr;
-    *pOutSize = 0;
-
-    auto resolved = resolvePath( pPath );
-    if ( !resolved.has_value() ) {
-        OTDU_LOG_DEBUG( "File not found: '%s'\n", pPath );
-        return false;
-    }
-
-    std::ifstream stream( *resolved, std::ios::binary | std::ios::ate );
-    if ( !stream.is_open() ) {
-        OTDU_LOG_WARN( "Failed to open '%s'\n", resolved->string().c_str() );
-        return false;
-    }
-
-    std::streamsize size = stream.tellg();
-    stream.seekg( 0, std::ios::beg );
-
-    void *pBuffer = TestDrive::AllocAligned( static_cast<size_t>( size ) + 16, 16 );
-    if ( pBuffer == nullptr ) {
-        return false;
-    }
-    if ( !stream.read( static_cast<char *>( pBuffer ), size ) ) {
-        TestDrive::FreeAligned( pBuffer );
-        return false;
-    }
-    memset( static_cast<uint8_t *>( pBuffer ) + size, 0, 16 );
-
-    *ppOutBuffer = pBuffer;
-    *pOutSize = static_cast<uint32_t>( size );
-    return true;
-}
-
 namespace {
-std::string FileCacheKey( const std::filesystem::path &resolved ) {
-    return ToLower( resolved.string() );
-}
-
 bool ReadWholeFile( const std::filesystem::path &path, std::vector<uint8_t> &outBuffer ) {
     std::ifstream stream( path, std::ios::binary | std::ios::ate );
     if ( !stream.is_open() ) {
@@ -340,6 +332,112 @@ bool ReadWholeFile( const std::filesystem::path &path, std::vector<uint8_t> &out
     return static_cast<bool>( stream.read( reinterpret_cast<char *>( outBuffer.data() ), size ) );
 }
 } // namespace
+
+bool GSFile::locate( const char *pPath, FileSource &outSource ) {
+    outSource = FileSource();
+    if ( auto resolved = resolvePath( pPath ) ) {
+        outSource.Key = ToLower( resolved->string() );
+        outSource.FileName = ToLower( resolved->filename().string() );
+        outSource.Path = std::move( *resolved );
+        return true;
+    }
+    if ( archives.empty() || pPath == nullptr || *pPath == '\0' ) {
+        return false;
+    }
+    const std::string normalized = ToLower( NormalizeGamePath( pPath ) );
+    const uint64_t hash = BigPathHash( normalized );
+    for ( const MountedArchive &mounted : archives ) {
+        if ( const BigEntry *pEntry = mounted.pArchive->findHash( hash ) ) {
+            outSource.pMounted = &mounted;
+            outSource.pEntry = pEntry;
+            outSource.Key = "bigfile:" + normalized;
+            outSource.FileName = normalized.substr( normalized.rfind( '/' ) + 1 );
+            return true;
+        }
+    }
+    return false;
+}
+
+bool GSFile::readSource( const FileSource &source, std::vector<uint8_t> &outBuffer ) {
+    if ( source.pMounted == nullptr ) {
+        return ReadWholeFile( source.Path, outBuffer );
+    }
+    if ( !source.pMounted->pArchive->readFile( *source.pEntry, outBuffer ) ) {
+        OTDU_LOG_WARN( "Failed to read '%s' from the bigfile '%s'\n", source.FileName.c_str(),
+                       source.pMounted->Name.c_str() );
+        return false;
+    }
+    return true;
+}
+
+bool GSFile::fileExists( const char *pPath ) {
+    FileSource source;
+    std::error_code ec;
+    return locate( pPath, source ) &&
+           ( source.pMounted != nullptr || std::filesystem::is_regular_file( source.Path, ec ) );
+}
+
+std::string GSFile::describeSource( const char *pPath ) {
+    FileSource source;
+    if ( !locate( pPath, source ) ) {
+        return std::string();
+    }
+    if ( source.pMounted == nullptr ) {
+        return PathToUtf8( source.Path );
+    }
+    char hash[17];
+    snprintf( hash, sizeof( hash ), "%016llX", static_cast<unsigned long long>( source.pEntry->Hash ) );
+    return source.pMounted->Name + ":" + hash;
+}
+
+bool GSFile::loadFile( const char *pPath,
+                       void **ppOutBuffer,
+                       uint32_t *pOutSize ) {
+    *ppOutBuffer = nullptr;
+    *pOutSize = 0;
+
+    FileSource source;
+    if ( !locate( pPath, source ) ) {
+        OTDU_LOG_DEBUG( "File not found: '%s'\n", pPath );
+        return false;
+    }
+
+    std::ifstream stream;
+    std::streamsize size = 0;
+    if ( source.pMounted != nullptr ) {
+        if ( !source.pMounted->pArchive->isInside( *source.pEntry ) ) { // before the allocation
+            OTDU_LOG_WARN( "'%s' lies outside the bigfile '%s'\n", pPath, source.pMounted->Name.c_str() );
+            return false;
+        }
+        size = source.pEntry->Size;
+    } else {
+        stream.open( source.Path, std::ios::binary | std::ios::ate );
+        if ( !stream.is_open() ) {
+            OTDU_LOG_WARN( "Failed to open '%s'\n", source.Path.string().c_str() );
+            return false;
+        }
+        size = stream.tellg();
+        stream.seekg( 0, std::ios::beg );
+    }
+
+    void *pBuffer = TestDrive::AllocAligned( static_cast<size_t>( size ) + 16, 16 );
+    if ( pBuffer == nullptr ) {
+        return false;
+    }
+    const bool bRead =
+        source.pMounted != nullptr
+            ? source.pMounted->pArchive->read( *source.pEntry, 0, pBuffer, source.pEntry->Size )
+            : static_cast<bool>( stream.read( static_cast<char *>( pBuffer ), size ) );
+    if ( !bRead ) {
+        TestDrive::FreeAligned( pBuffer );
+        return false;
+    }
+    memset( static_cast<uint8_t *>( pBuffer ) + size, 0, 16 );
+
+    *ppOutBuffer = pBuffer;
+    *pOutSize = static_cast<uint32_t>( size );
+    return true;
+}
 
 void GSFile::prefetchFile( const char *pPath ) {
     if ( fileCacheBudget == 0 ) {
@@ -377,11 +475,11 @@ void GSFile::prefetchLoop() {
             request = std::move( prefetchQueue.front() );
             prefetchQueue.pop_front();
         }
-        const auto resolved = resolvePath( request.c_str() );
-        if ( !resolved.has_value() ) {
+        FileSource source;
+        if ( !locate( request.c_str(), source ) ) {
             continue;
         }
-        const std::string key = FileCacheKey( *resolved );
+        const std::string &key = source.Key;
         {
             std::lock_guard<std::mutex> lock( fileCacheMutex );
             auto it = fileCache.find( key );
@@ -393,7 +491,7 @@ void GSFile::prefetchLoop() {
             inFlightKey = key;
         }
         std::vector<uint8_t> data;
-        const bool bRead = ReadWholeFile( std::filesystem::path( key ), data );
+        const bool bRead = readSource( source, data );
         std::lock_guard<std::mutex> lock( fileCacheMutex );
         inFlightKey.clear();
         auto it = fileCache.find( key );
@@ -451,15 +549,15 @@ GSFile::FileCacheStats GSFile::getFileCacheStats() {
 
 bool GSFile::loadFile( const char *pPath, std::vector<uint8_t> &outBuffer ) {
     outBuffer.clear();
-    auto resolved = resolvePath( pPath );
-    if ( !resolved.has_value() ) {
+    FileSource source;
+    if ( !locate( pPath, source ) ) {
         OTDU_LOG_DEBUG( "File not found: '%s'\n", pPath );
         return false;
     }
     if ( fileCacheBudget != 0 ) {
         // A prefetched file is copied out; the entry stays for the next reader
         // (the collision loads the same sector bank right after the world).
-        const std::string key = FileCacheKey( *resolved );
+        const std::string &key = source.Key;
         std::unique_lock<std::mutex> lock( fileCacheMutex );
         auto it = fileCache.find( key );
         if ( it != fileCache.end() && !it->second.bReady ) {
@@ -476,7 +574,7 @@ bool GSFile::loadFile( const char *pPath, std::vector<uint8_t> &outBuffer ) {
         }
         fileCacheStats.Misses++;
         lock.unlock();
-        if ( !ReadWholeFile( *resolved, outBuffer ) ) {
+        if ( !readSource( source, outBuffer ) ) {
             outBuffer.clear();
             return false;
         }
@@ -484,7 +582,7 @@ bool GSFile::loadFile( const char *pPath, std::vector<uint8_t> &outBuffer ) {
         // the collision). Only those: copying every start-up file into the
         // cache cost ~30 ms on frame 1 for files nobody reads twice.
         constexpr size_t kMaxCachedFile = 32u << 20;
-        const std::string fileName = ToLower( resolved->filename().string() );
+        const std::string &fileName = source.FileName;
         const bool bSectorBank = fileName.rfind( "sector-", 0 ) == 0 && fileName.size() > 4 &&
                                  fileName.compare( fileName.size() - 4, 4, ".bnk" ) == 0;
         if ( bSectorBank && outBuffer.size() <= kMaxCachedFile ) {
@@ -500,7 +598,7 @@ bool GSFile::loadFile( const char *pPath, std::vector<uint8_t> &outBuffer ) {
         }
         return true;
     }
-    return ReadWholeFile( *resolved, outBuffer );
+    return readSource( source, outBuffer );
 }
 
 std::vector<std::filesystem::path> GSFile::listFolder( const char *pPath,

@@ -7,9 +7,12 @@
 #include <mutex>
 #include <thread>
 
+class BigArchive;
+struct BigEntry;
+
 // Virtual file system. TDU2 normally reads its data from the "bigfiles"
-// (bigfile_EU_*.map + TDU2v*.big). OpenTDU2 only supports the unpacked layout
-// (the one the TDU2 Universal Launcher enables), i.e.:
+// (bigfile_EU_*.map + .big in the game root). Both layouts work: the bigfiles,
+// and the unpacked one (which the TDU2 Universal Launcher enables), i.e.:
 //   <GameRoot>/Euro/Bnk/...      banks (.bnk), databases (.cpr), sounds...
 //   <GameRoot>/Euro/Shaders/...  shader libraries (.sob)
 //   <GameRoot>/*.cpr             configuration files
@@ -24,6 +27,11 @@
 // every read (fileExists / loadFile / listFolder), which unlocks texture,
 // shader, audio, database and UI mods without touching the game data. The
 // overlay is read-only: nothing is ever written into it.
+//
+// Order: the mods folder, the mod packages, the loose game files, and last the
+// bigfiles (-nobigfiles ignores them). The bigfiles only store path hashes, so
+// what is in them can be read by its path but not listed: listFolder and
+// resolvePath only know the loose files.
 class GSFile : public GameSystem {
 public:
     inline const std::filesystem::path &getGameRoot() const {
@@ -61,6 +69,10 @@ public:
     void terminate() override;
 
     bool fileExists( const char *pPath );
+    // Where the bytes of a path come from: the path of a loose file,
+    // "<archive>:<hash>" for a bigfile entry, "" when there is no such file.
+    std::string describeSource( const char *pPath );
+    // The path of a loose file. A file inside a bigfile has none.
     std::optional<std::filesystem::path> resolvePath( const char *pPath );
 
     // Loads the whole file in memory (16 bytes aligned). Caller owns the
@@ -94,7 +106,7 @@ private:
         uint64_t LastUse = 0;
         bool bReady = false;
     };
-    std::unordered_map<std::string, CachedFile> fileCache; // key: resolved path, lowercase
+    std::unordered_map<std::string, CachedFile> fileCache; // key: FileSource::Key
     std::deque<std::string> prefetchQueue;
     std::string inFlightKey; // the file the worker is reading now
     std::mutex fileCacheMutex;
@@ -114,11 +126,30 @@ private:
     std::filesystem::path userDataFolder;
     std::filesystem::path modsRoot;
     std::vector<std::filesystem::path> modPackages; // enabled packages, priority order
+    // The bigfiles of the game root, in lookup order. Fixed after initialize(),
+    // so the lookups need no lock.
+    struct MountedArchive {
+        std::string Name;
+        std::unique_ptr<BigArchive> pArchive;
+    };
+    std::vector<MountedArchive> archives;
     std::unordered_map<std::string, std::filesystem::path> resolvedPathCache;
     std::mutex cacheMutex;
 
 private:
+    // The bytes behind a game path: a loose file, or an entry of a bigfile.
+    struct FileSource {
+        std::filesystem::path Path; // loose file
+        const MountedArchive *pMounted = nullptr;
+        const BigEntry *pEntry = nullptr;
+        std::string Key;      // fileCache key
+        std::string FileName; // lowercase, without the folder
+    };
+    bool locate( const char *pPath, FileSource &outSource );
+    static bool readSource( const FileSource &source, std::vector<uint8_t> &outBuffer );
+
     bool findGameRoot();
+    void mountArchives();
     // Walks 'base' following the '/' components of normalizedPath, accepting
     // any casing on every level. Used for both the game root and the mod
     // overlay root.
