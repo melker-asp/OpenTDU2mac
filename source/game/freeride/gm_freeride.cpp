@@ -4114,6 +4114,20 @@ void GMFreeRide::playDuelScene( const DuelSpot &duel, const char *pKind, const V
     pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
 }
 
+bool GMFreeRide::playPrizeOfRace() {
+    if ( pPrizeOver == nullptr ) {
+        return false;
+    }
+    const LicenseInfo &over = *pPrizeOver;
+    pPrizeOver = nullptr;
+    if ( prizeRank == 0 ) {
+        playCupScene( over );
+    } else {
+        playChampionshipScene( over, prizeRank );
+    }
+    return true;
+}
+
 void GMFreeRide::playCupScene( const LicenseInfo &cup ) {
     // CINE kind 0x2d (0xd5f26f the cinematic, 0xd61131 the bank and the spot): Ibiza's cup, Hawaii's first
     // cup, Hawaii's second cup = the end of the game [CODE]. Positions of the spots [DATA: spots.bin].
@@ -4632,9 +4646,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         if ( pRaceChampionship != nullptr && !racePoints.empty() && bFinishedLine ) {
             GetPlayerProfile().ChampRacePoints[test] = racePoints;
         }
-        const LicenseInfo *pCupWon = nullptr;
-        const LicenseInfo *pChampionshipOver = nullptr;
-        int32_t championshipRank = 1;
+        pPrizeOver = nullptr;
         if ( result == LicenseTest::eResult::Passed || bChampFinish ) {
             PlayerProfile &profile = GetPlayerProfile();
             auto best = profile.PassedTests.find( test );
@@ -4688,8 +4700,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                         }
                         OTDU_LOG_INFO( "FREERIDE: championship '%s' points: player %d, rank %d\n", pChampionship->Name.c_str(),
                                        totals["PLAYER"], rank );
-                        pChampionshipOver = pChampionship;
-                        championshipRank = rank;
+                        pPrizeOver = pChampionship;
+                        prizeRank = rank;
                         const std::string suffix = std::string( pClass ) + ( pChampionship->Order == 2 ? "H" : "" );
                         static const char *const kMedals[3] = { "BRONZE", "SILVER", "GOLD" };
                         const int32_t medal = rank <= 3 ? 4 - rank : 0;
@@ -4698,7 +4710,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                         }
                     }
                     if ( bCup ) {
-                        pCupWon = pChampionship;
+                        pPrizeOver = pChampionship;
+                        prizeRank = 0;
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
                     }
@@ -4723,11 +4736,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             }
             SaveProfile( "licence test passed" );
         }
-        if ( pCupWon != nullptr ) {
-            playCupScene( *pCupWon ); // after the save: a quit in the scene keeps the cup
-        } else if ( pChampionshipOver != nullptr ) {
-            playChampionshipScene( *pChampionshipOver, championshipRank );
-        }
+        playPrizeOfRace(); // after the save: a quit in the scene keeps the cup
         // A duel: first place beats the rival and pays RACING_DUEL_<class> [DATA: DBRewardXP; CODE-dev 0x99d6a0 builds
         // "RACING_DUEL_%s"; INF: the cinematics DUEL_WIN_ / C_DUEL_ are not played].
         if ( pActiveDuel != nullptr && result != LicenseTest::eResult::None ) {

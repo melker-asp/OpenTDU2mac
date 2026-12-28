@@ -262,11 +262,14 @@ private:
     void startFirstFlight( const Vector3f &landing, float heading );
     bool bPendingCredits = false; // the game was just won: the credits roll once the drive is up
     int32_t creditsFrames = 0;
-    // The cup scene (cup_win.bnk) of a cup just completed.
+    // The cup or championship the last race ended, until its scene starts (GetLicenses() owns it).
+    const LicenseInfo *pPrizeOver = nullptr;
+    int32_t prizeRank = 0;  // the player's final rank, 0 = a cup
+    bool playPrizeOfRace(); // starts that scene once; false when there is none
     void playChampionshipScene( const LicenseInfo &championship, int32_t rank );
     bool playSchoolIntro( const std::string &spot );
     void playPrizeScene(); // starts the scene in GetCinViewerRequest(), the drive goes on where the car is now
-    void playCupScene( const LicenseInfo &cup );
+    void playCupScene( const LicenseInfo &cup ); // cup_win.bnk
     int32_t pendingFrames = 0;
     // The car's dynamic dirt / mud / water state (CarDirt): driven in
     // tickSurfaceFx, applied to the paint by CinematicCar::applySurfaceState,
