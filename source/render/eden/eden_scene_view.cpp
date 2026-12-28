@@ -1423,9 +1423,10 @@ void EdenSceneView::renderOffscreen() {
     if ( !bReady || pRenderer == nullptr ) {
         return;
     }
-    // The first frames of a scene wait for their pipelines (a complete picture behind the loading screen); after that a
-    // new material is built on a worker (EdenRenderer::setAsyncPipelines). Metal compiles a pipeline in 10-300 ms, so on
-    // the Mac every first sight of a material stopped the car. Default there; -asyncpipelines / -syncpipelines choose.
+    // A new material is built on a worker (EdenRenderer::setAsyncPipelines) and drawn when it is ready. Metal compiles a
+    // pipeline in 10-300 ms, so on the Mac every first sight of a material stopped the car. The first frames of a scene
+    // (behind the loading screen) wait for all their pipelines at the end of the frame: the next one is complete, and
+    // the workers compile side by side what the draws would ask for one at a time. Default there; -asyncpipelines / -syncpipelines choose.
     // A fixed time step (scripted runs that compare pictures) always waits.
 #if defined( __APPLE__ )
     static const bool bAsyncPipelines = !CmdLine::HasArg( "-syncpipelines" ) && !CmdLine::HasArg( "-fixedtimestep" );
@@ -1435,9 +1436,15 @@ void EdenSceneView::renderOffscreen() {
     constexpr uint32_t kFirstFrames = 30;
     struct AsyncPipelineScope {
         EdenRenderer *pRenderer;
-        ~AsyncPipelineScope() { pRenderer->setAsyncPipelines( false ); }
-    } asyncPipelineScope{ pRenderer };
-    pRenderer->setAsyncPipelines( bAsyncPipelines && ++numSceneFrames > kFirstFrames );
+        bool bFinish;
+        ~AsyncPipelineScope() {
+            if ( bFinish ) {
+                pRenderer->finishPipelines();
+            }
+            pRenderer->setAsyncPipelines( false );
+        }
+    } asyncPipelineScope{ pRenderer, bAsyncPipelines && ++numSceneFrames <= kFirstFrames };
+    pRenderer->setAsyncPipelines( bAsyncPipelines );
     RenderDevice &device = gpRender->getDevice();
     ensureTargets();
     static const bool bLogTimes = CmdLine::HasArg( "-logscenetimes" );

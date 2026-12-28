@@ -590,6 +590,8 @@ public:
     // shows up a few frames later instead of the whole frame waiting (a Metal pipeline takes 10-300 ms). Only for passes
     // that are drawn again every frame.
     void setAsyncPipelines( bool bEnable );
+    // Waits until every pipeline handed to the workers is built and ready for the next frame.
+    void finishPipelines();
     // Re-creates the manifest pipelines whose programs exist by now on worker threads (cheap when nothing new is built).
     void prewarmPipelines();
 

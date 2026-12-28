@@ -1558,10 +1558,18 @@ void EdenRenderer::setAsyncPipelines( bool bEnable ) {
     }
 }
 
+void EdenRenderer::finishPipelines() {
+    if ( pWarmPool != nullptr ) {
+        pWarmPool->waitIdle();
+        adoptWarmedPipelines();
+    }
+}
+
 void EdenRenderer::submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram,
                                    const PipelineState &state, VkRenderPass pass, bool bNext ) {
     if ( pWarmPool == nullptr ) {
-        pWarmPool = std::make_unique<WarmPool>( 3 );
+        // -pipelineworkers <n>: how many pipelines are compiled side by side.
+        pWarmPool = std::make_unique<WarmPool>( std::clamp( CmdLine::GetArgInt( "-pipelineworkers", 3 ), 1, 16 ) );
     }
     numWarmSubmitted++;
     pWarmPool->submit(
