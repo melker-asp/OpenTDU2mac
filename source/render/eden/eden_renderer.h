@@ -297,8 +297,9 @@ public:
     // isBoxVisible). The intro culls its avatars and cars per pass with it:
     // every pass used to submit all 31 PNJs.
     bool isSphereVisible( const Vector3f &center, float radius ) const;
-    // The world box against the frustum only, never the occlusion grid (the
-    // terrain tiles: the grid is some frames old, a late tile is a hole).
+    // The world box against the frustum and the near plane (for the sea's
+    // mirror that is the water surface). Not for shadow casters, which still
+    // cast from before the near plane; the occlusion grid is not asked.
     bool isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const;
     inline const EdenSceneParams &getSceneParams() const { return scene; }
 
@@ -479,6 +480,7 @@ private:
     Matrix4x4f viewProjection;
     const Matrix4x4d *pPreciseViewProjection = nullptr;
     Vector4f frustumPlanes[5]; // left, right, bottom, top, far (inside: dot >= 0)
+    Vector4f nearPlane;        // the same for z >= 0
     bool bProbeRecording = false;
     std::vector<ProbeDraw> probeDraws;
     mutable Vector3f probeMin;

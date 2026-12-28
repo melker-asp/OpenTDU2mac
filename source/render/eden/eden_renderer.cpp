@@ -919,6 +919,7 @@ void EdenRenderer::beginScene( const EdenSceneParams &params ) {
         frustumPlanes[2] = plane( 1, 1.0f );
         frustumPlanes[3] = plane( 1, -1.0f );
         frustumPlanes[4] = plane( 2, -1.0f );
+        nearPlane = Vector4f( m.m[0][2], m.m[1][2], m.m[2][2], m.m[3][2] );
     }
     deferredDraws.clear();
     waterDraws.clear();
@@ -1012,15 +1013,17 @@ bool EdenRenderer::isOccluded( const Vector3f &boxMin, const Vector3f &boxMax ) 
 }
 
 bool EdenRenderer::isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const {
+    // The corner farthest along the plane's normal is behind the plane.
+    const auto isOutside = [&]( const Vector4f &p ) {
+        return p.x * ( p.x >= 0.0f ? boxMax.x : boxMin.x ) + p.y * ( p.y >= 0.0f ? boxMax.y : boxMin.y ) +
+                   p.z * ( p.z >= 0.0f ? boxMax.z : boxMin.z ) + p.w < 0.0f;
+    };
     for ( const Vector4f &p : frustumPlanes ) {
-        // The corner farthest along the plane's normal.
-        const float d = p.x * ( p.x >= 0.0f ? boxMax.x : boxMin.x ) + p.y * ( p.y >= 0.0f ? boxMax.y : boxMin.y ) +
-                        p.z * ( p.z >= 0.0f ? boxMax.z : boxMin.z ) + p.w;
-        if ( d < 0.0f ) {
+        if ( isOutside( p ) ) {
             return false;
         }
     }
-    return true;
+    return bShadowCaster || !isOutside( nearPlane );
 }
 
 bool EdenRenderer::isSphereVisible( const Vector3f &center, float radius ) const {

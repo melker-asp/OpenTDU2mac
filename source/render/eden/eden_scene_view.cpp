@@ -251,41 +251,6 @@ static uint32_t EnvironmentSize() {
     return size;
 }
 #define kEnvironmentSize EnvironmentSize()
-// Instance LOD distances of the reflection views (the car's cube, the sea's
-// mirror), -reflectionlod <percent of the main view's>. Their targets have
-// about a third of the main view's pixels per degree, so on the Mac 30 % gives
-// the same size of error on screen for a fraction of the vertices.
-static float ReflectionLodScale() {
-#if defined( __APPLE__ )
-    constexpr int32_t kDefaultPercent = 30;
-#else
-    constexpr int32_t kDefaultPercent = 100;
-#endif
-    static const float scale =
-        static_cast<float>( Clamp( CmdLine::GetArgInt( "-reflectionlod", kDefaultPercent ), 5, 100 ) ) / 100.0f;
-    return scale;
-}
-// -mininstratio <r>: the screen-size cull of the environment cube (instance
-// radius / distance) for the main view and the shadow passes too, default off.
-// A draw-call lever for the phone: far small vegetation goes first.
-static float MainMinInstanceRatio() {
-    static const char *const pValue = CmdLine::GetArgValue( "-mininstratio" );
-    static const float ratio = pValue != nullptr ? static_cast<float>( atof( pValue ) ) : 0.0f;
-    return ratio;
-}
-// The smallest instance (radius / distance) the sea's mirror draws,
-// -mirrorminratio <r>. Its target is 256 x 256: 0.02 is about 5 pixels there,
-// the same rule the car's cube uses. 0: everything.
-static float MirrorMinInstanceRatio() {
-#if defined( __APPLE__ )
-    constexpr float kDefault = 0.02f;
-#else
-    constexpr float kDefault = 0.0f;
-#endif
-    static const char *const pValue = CmdLine::GetArgValue( "-mirrorminratio" );
-    static const float ratio = pValue != nullptr ? static_cast<float>( atof( pValue ) ) : kDefault;
-    return ratio;
-}
 constexpr uint64_t kTD_Building = 0x183157b81c6cff57ull;
 constexpr uint64_t kTD_Furnitures = 0xd5013ed0db79afafull;
 constexpr uint64_t kTD_FurnituresAlt = 0xd5013ed0dcacafafull;
@@ -990,10 +955,10 @@ void EdenSceneView::renderEnvironment( const EdenSceneParams &mainScene, bool bA
         sky.drawStars( *pRenderer, params, pWeather );
         drawClouds( *pRenderer );
         world.setMinInstanceRatio( 0.02f );
-        world.setViewLodScale( ReflectionLodScale() );
         world.draw( *pRenderer, params.CameraPosition );
-        world.setViewLodScale( 1.0f );
-        const float mainRatio = MainMinInstanceRatio();
+        // -mininstratio <r>: the same screen-size cull (instance radius / distance) for the main view and
+        // the shadow passes, default off. A draw-call lever for the phone: far small vegetation goes first.
+        static const float mainRatio = CmdLine::HasArg( "-mininstratio" ) ? static_cast<float>( atof( CmdLine::GetArgValue( "-mininstratio" ) ) ) : 0.0f;
         world.setMinInstanceRatio( mainRatio );
         drawObjects( *pRenderer, ePass::Environment );
         pRenderer->endScene();
@@ -1670,11 +1635,7 @@ void EdenSceneView::renderOffscreen() {
             const Vector3f mainCamera = params.CameraPosition;
             ocean.renderReflection( *pRenderer, params, pWeather,
                                     [this, mainCamera]( EdenRenderer &renderer, const EdenSceneParams & ) {
-                                        world.setMinInstanceRatio( Max( MirrorMinInstanceRatio(), MainMinInstanceRatio() ) );
-                                        world.setViewLodScale( ReflectionLodScale() );
                                         world.draw( renderer, mainCamera );
-                                        world.setViewLodScale( 1.0f );
-                                        world.setMinInstanceRatio( MainMinInstanceRatio() );
                                         drawObjects( renderer, ePass::Reflection );
                                     } );
         }

@@ -823,6 +823,11 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         }
     };
     constexpr float kPad = 1.0f; // m, against rounding
+    // The occlusion grid is a few frames old, so a tile that comes into view
+    // can be that late. Beyond this distance that is a sliver of the horizon,
+    // close by it would be a hole in the ground.
+    constexpr float kOccludeDistance = 1000.0f;
+    const Vector3f camera = renderer.getSceneParams().CameraPosition;
     for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
         const uint32_t first = tiles.First[tile], end = tiles.First[tile + 1];
         if ( first == end ) {
@@ -830,9 +835,15 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         }
         const float x = origin.x + static_cast<float>( tile % kTilesPerSide ) * tileSize;
         const float z = origin.z + static_cast<float>( tile / kTilesPerSide ) * tileSize;
-        if ( !renderer.isWorldBoxInFrustum(
-                 Vector3f( x - kPad, origin.y + terrain.TileHeights[tile * 2] - kPad, z - kPad ),
-                 Vector3f( x + tileSize + kPad, origin.y + terrain.TileHeights[tile * 2 + 1] + kPad, z + tileSize + kPad ) ) ) {
+        const Vector3f boxMin( x - kPad, origin.y + terrain.TileHeights[tile * 2] - kPad, z - kPad );
+        const Vector3f boxMax( x + tileSize + kPad, origin.y + terrain.TileHeights[tile * 2 + 1] + kPad, z + tileSize + kPad );
+        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) ) {
+            continue;
+        }
+        // Behind the buildings (main view): far tiles only, see kOccludeDistance.
+        const float dx = Max( 0.0f, Max( boxMin.x - camera.x, camera.x - boxMax.x ) );
+        const float dz = Max( 0.0f, Max( boxMin.z - camera.z, camera.z - boxMax.z ) );
+        if ( dx * dx + dz * dz > kOccludeDistance * kOccludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
             continue;
         }
         if ( first != runEnd ) {
@@ -1403,9 +1414,7 @@ void EdenWorld::drawInstances( EdenRenderer &renderer, Sector &sector, const Vec
     // to the data's own LOD distances (100 % = retail). Read per frame so the
     // Advanced settings row applies without a reload.
     const float distanceScale = static_cast<float>( Clamp( GetGameOptions().DrawDistance, 50, 150 ) ) / 100.0f;
-    // The LOD thresholds are squared distances, so is the view's scale here.
-    const float lodFactor =
-        ( gpConfig != nullptr ? gpConfig->getVideoSettings().GlobalLodFactor : 1.0f ) * viewLodScale * viewLodScale;
+    const float lodFactor = gpConfig != nullptr ? gpConfig->getVideoSettings().GlobalLodFactor : 1.0f;
     Vector4f planes[6];
     for ( int i = 0; i < 6; i++ ) {
         const int axis = i / 2;
