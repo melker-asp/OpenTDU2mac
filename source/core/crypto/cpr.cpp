@@ -56,10 +56,10 @@ bool LoadCPRText( const char *pPath, std::string &outText ) {
             return false;
         }
         const bool bDecrypted = DecryptCPR( buffer.data(), buffer.size(), decrypted );
-        // Not encrypted, or damaged: the start is no text then.
-        const size_t numChecked = std::min<size_t>( decrypted.size(), 16 );
-        const bool bText = bDecrypted && std::none_of( decrypted.begin(), decrypted.begin() + numChecked, []( uint8_t c ) {
-            return c != 0 && c < 0x20 && c != '\t' && c != '\r' && c != '\n';
+        // Not encrypted, or damaged: control characters in the text (which ends at the first 0).
+        const auto textEnd = std::find( decrypted.begin(), decrypted.end(), uint8_t( 0 ) );
+        const bool bText = bDecrypted && std::none_of( decrypted.begin(), textEnd, []( uint8_t c ) {
+            return c < 0x20 && c != '\t' && c != '\r' && c != '\n';
         } );
         if ( bText || !gpFile->rejectModFile( pPath, "it is not an encrypted .cpr of the game, or damaged" ) ) {
             if ( !bDecrypted ) {
