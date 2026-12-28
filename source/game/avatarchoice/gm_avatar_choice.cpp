@@ -8,6 +8,7 @@
 #include "system/cmd_line.h"
 #include "tdu_instance.h"
 #include "game/player_profile.h"
+#include "game/flash_mouse.h"
 
 namespace {
 // Localized strings (DBLoc).
@@ -286,9 +287,7 @@ void GMAvatarChoice::tick( float deltaTime ) {
         if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
             ui.sendKey( 13 );
         }
-        if ( gpInput->wasMouseClicked() ) {
-            ui.sendMouseRelease( gpInput->getMouseX(), gpInput->getMouseY() );
-        }
+        SendMouse( ui );
     }
     // C_INTRO skip (FUN_00da7e70): prompt at 25 s, skippable from then.
     if ( intro.getMainName() == "C_INTRO" && skipTimer >= 0.0f ) {

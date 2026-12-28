@@ -128,6 +128,9 @@ public:
         // colour squares: the couture colour as a diagonal corner). RGBA8 like Vertex2D, alpha 0 = none.
         uint32_t CornerColor = 0;
         std::unique_ptr<Clip> pClip; // sprite instances
+        // Button instances: the members a script writes on the button by name
+        // (slider.button.onPress = function ...), made on first use.
+        std::shared_ptr<Object> pButtonObject;
     };
 
     struct CaseInsensitiveLess {
@@ -308,6 +311,18 @@ public:
     // track ring and its label with alpha 0; the retail exe fades them in).
     bool setInstanceAlpha( const std::string &clipPath, uint16_t depth, float alphaPercent );
     bool sendMouseRelease( float screenX, float screenY );
+    // The mouse as the movies expect it: the button transitions of
+    // DefineButton2 (roll over / out, press, release, release outside), the
+    // handlers a script puts on a named button (onPress, onRelease...) and
+    // startDrag. Backbuffer pixels; call it every frame the movie has the
+    // mouse. A pointer at rest changes nothing, so it does not take the
+    // selection back from the keys. True when the pointer is on a button.
+    bool updateMouse( float screenX, float screenY, bool bMoved, bool bPressed, bool bReleased );
+    // Where updateMouse last saw the pointer (stage px, as getClipStagePosition).
+    void getMouseStagePosition( float &outX, float &outY ) const {
+        outX = mouseStage[0];
+        outY = mouseStage[1];
+    }
     // Stage coordinates (px) of a clip's world transform (parents included),
     // e.g. hit tests against the mouse: y 120..840 is the visible 16:9 band.
     bool getClipStagePosition( const std::string &clipPath, float &outX, float &outY ) const;
@@ -353,6 +368,18 @@ private:
     std::map<std::string, Value, CaseInsensitiveLess> globals;
     FSCommandCallback fsCommandCallback;
     int32_t actionDepth;
+    // updateMouse: the button under the pointer, the button that holds the
+    // press, and the clip a script drags (startDrag). Only compared or looked
+    // up in the display list before use: a timeline may drop them any time.
+    const Instance *pMouseOver = nullptr;
+    const Instance *pMousePressed = nullptr;
+    uint16_t mousePressedCharacter = 0;
+    bool bMouseHeldInside = false;
+    Clip *pDragClip = nullptr;
+    float mouseStage[2] = { 0.0f, 0.0f };
+    float dragOffset[2] = { 0.0f, 0.0f };
+    bool bDragConstrained = false;
+    float dragBounds[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // left, top, right, bottom
     uint32_t maskLevel = 0; // nesting of the masks being drawn
     uint32_t maskDrawing = 0;
 
@@ -400,6 +427,18 @@ private:
 
     bool sendKeyToClip( Clip &clip, uint8_t swfKey );
     bool sendMouseToClip( Clip &clip, const FlashMatrix &matrix, float stageX, float stageY );
+    struct ButtonHit {
+        Clip *pOwner = nullptr;
+        Instance *pInstance = nullptr;
+    };
+    bool findButtonAt( Clip &clip, const FlashMatrix &matrix, float stageX, float stageY, ButtonHit &outHit );
+    Clip *findInstanceOwner( Clip &clip, const Instance *pInstance );
+    bool isClipAlive( Clip &clip, const Clip *pWanted ) const;
+    // transition: one condition bit of BUTTONCONDACTION.
+    void fireButton( const ButtonHit &button, uint16_t transition );
+    void callHandler( const Value &function, Value &object, Clip *pFallbackScope );
+    void screenToStage( float screenX, float screenY, float &outX, float &outY ) const;
+    void updateDrag( float stageX, float stageY );
     void stageRect( float &x0, float &y0, float &width, float &height ) const;
 
     // Rendering
