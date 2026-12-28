@@ -35,6 +35,25 @@ constexpr uint32_t kDefaultAttributeBinding = EdenMesh::kMaxStreams;
 
 // D3D9SpecializationInfo: dword 1 bits 21..23 = alpha compare op.
 constexpr uint32_t kSpecAlphaCompareOpShift = 21;
+// The Vulkan specialization constants of a dxvk shader: 0..5 = the dwords
+// above, 12 (MaxNumSpecConstants) = 1 makes it read them instead of the buffer.
+constexpr uint32_t kNumSpecConstants = 6;
+constexpr uint32_t kSpecConstantOptimized = 12;
+
+// Specialized pipelines: the alpha test is compiled into the pipeline instead
+// of read from a buffer by every pixel. Without it every pixel shader holds a
+// discard, and a tile based GPU (Apple) then cannot drop the hidden surfaces
+// of the opaque world before shading them. The image is the same; it costs one
+// more pipeline per program that is drawn both with and without alpha test.
+// -specpipelines / -nospecpipelines force it for a run.
+bool UseSpecializedPipelines() {
+#if defined( __APPLE__ )
+    static const bool bUse = !CmdLine::HasArg( "-nospecpipelines" );
+#else
+    static const bool bUse = CmdLine::HasArg( "-specpipelines" );
+#endif
+    return bUse;
+}
 // D3D9RenderStateInfo::alphaRef
 constexpr uint32_t kPushAlphaRefOffset = 24;
 // GetPushSamplerOffset(0) = MaxSharedPushDataSize
@@ -541,7 +560,16 @@ bool EdenRenderer::initialize( RenderDevice *pRenderDevice, TextureCache *pCache
     // -noparallelrecord (or 0 workers) records every draw inline.
     {
         const uint32_t hardware = Max( 1u, std::thread::hardware_concurrency() );
+#if defined( __APPLE__ )
+        // Off: MoltenVK stores the secondary buffers and encodes them on the
+        // submitting thread anyway, and every flush ends the render pass, which
+        // a tile based GPU pays with a store and a load of the whole target.
+        // Measured on an M2 (Ibiza town): 30.0 -> 28.0 ms, CPU 14.9 -> 10.3 ms.
+        const int32_t defaultWorkers = 0;
+        ( void )hardware;
+#else
         const int32_t defaultWorkers = static_cast<int32_t>( Min( 6u, hardware > 2 ? hardware - 2 : 0u ) );
+#endif
         const int32_t workers =
             CmdLine::HasArg( "-noparallelrecord" ) ? 0 : Clamp( CmdLine::GetArgInt( "-recordthreads", defaultWorkers ), 0, 15 );
         if ( workers > 0 ) {
@@ -891,6 +919,7 @@ void EdenRenderer::beginScene( const EdenSceneParams &params ) {
         frustumPlanes[2] = plane( 1, 1.0f );
         frustumPlanes[3] = plane( 1, -1.0f );
         frustumPlanes[4] = plane( 2, -1.0f );
+        nearPlane = Vector4f( m.m[0][2], m.m[1][2], m.m[2][2], m.m[3][2] );
     }
     deferredDraws.clear();
     waterDraws.clear();
@@ -981,6 +1010,20 @@ bool EdenRenderer::isOccluded( const Vector3f &boxMin, const Vector3f &boxMax ) 
     }
     occlusionCulled++;
     return true;
+}
+
+bool EdenRenderer::isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const {
+    // The corner farthest along the plane's normal is behind the plane.
+    const auto isOutside = [&]( const Vector4f &p ) {
+        return p.x * ( p.x >= 0.0f ? boxMax.x : boxMin.x ) + p.y * ( p.y >= 0.0f ? boxMax.y : boxMin.y ) +
+                   p.z * ( p.z >= 0.0f ? boxMax.z : boxMin.z ) + p.w < 0.0f;
+    };
+    for ( const Vector4f &p : frustumPlanes ) {
+        if ( isOutside( p ) ) {
+            return false;
+        }
+    }
+    return bShadowCaster || !isOutside( nearPlane );
 }
 
 bool EdenRenderer::isSphereVisible( const Vector3f &center, float radius ) const {
@@ -1311,7 +1354,8 @@ std::string EdenRenderer::serializeManifestEntry( const ManifestEntry &entry ) {
     }
     const PipelineState &st = entry.State;
     for ( uint32_t value : { st.SrcBlend, st.DstBlend, st.CullMode, st.BlendOp, st.WriteMask, st.DepthFunc, st.BlendFactor,
-                             st.bDepthTest ? 1u : 0u, st.bDepthWrite ? 1u : 0u, st.bBlended ? 1u : 0u } ) {
+                             st.bDepthTest ? 1u : 0u, st.bDepthWrite ? 1u : 0u,
+                             ( st.bBlended ? 1u : 0u ) | ( st.bAlphaTest ? 2u : 0u ) } ) {
         put32( value );
     }
     return out;
@@ -1396,7 +1440,9 @@ void EdenRenderer::loadManifest() {
         st.BlendFactor = get32();
         st.bDepthTest = get32() != 0;
         st.bDepthWrite = get32() != 0;
-        st.bBlended = get32() != 0;
+        const uint32_t flags = get32();
+        st.bBlended = ( flags & 1 ) != 0;
+        st.bAlphaTest = ( flags & 2 ) != 0;
         if ( !bOk || at != blob.size() ) {
             continue;
         }
@@ -1550,7 +1596,7 @@ EdenRenderer::PipelineKey EdenRenderer::makePipelineKey( VkRenderPass pass, cons
                    static_cast<uint64_t>( st.bDepthWrite ? 1 : 0 ) << 32 | static_cast<uint64_t>( st.bBlended ? 1 : 0 ) << 40 |
                    static_cast<uint64_t>( st.BlendOp ) << 48;
     key.Words[5] = static_cast<uint64_t>( st.WriteMask ) | static_cast<uint64_t>( st.DepthFunc ) << 8 |
-                   static_cast<uint64_t>( st.BlendFactor ) << 16;
+                   static_cast<uint64_t>( st.BlendFactor ) << 16 | static_cast<uint64_t>( st.bAlphaTest ? 1 : 0 ) << 24;
     return key;
 }
 
@@ -1579,6 +1625,7 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
     st.bDepthTest = material.bDepthTest;
     st.bDepthWrite = material.bDepthWrite;
     st.bBlended = material.isBlended();
+    st.bAlphaTest = material.bAlphaTest && UseSpecializedPipelines();
     const VkRenderPass currentPass = pDevice->getCurrentRenderPass();
     const PipelineKey fullKey = makePipelineKey( currentPass, pProgram, mesh, st );
     static const bool bLogPassMismatch = CmdLine::HasArg( "-logpassmismatch" );
@@ -1660,6 +1707,24 @@ VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = fragmentModule;
     stages[1].pName = "main";
+    uint32_t specData[kNumSpecConstants + 1] = {};
+    VkSpecializationMapEntry specEntries[kNumSpecConstants + 1] = {};
+    VkSpecializationInfo specialization = {};
+    if ( UseSpecializedPipelines() ) {
+        // The same values recordDrawImpl writes to the specialization buffer.
+        specData[1] = static_cast<uint32_t>( st.bAlphaTest ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_ALWAYS )
+                      << kSpecAlphaCompareOpShift;
+        specData[kNumSpecConstants] = 1;
+        for ( uint32_t i = 0; i <= kNumSpecConstants; i++ ) {
+            specEntries[i] = { i < kNumSpecConstants ? i : kSpecConstantOptimized, i * 4, 4 };
+        }
+        specialization.mapEntryCount = kNumSpecConstants + 1;
+        specialization.pMapEntries = specEntries;
+        specialization.dataSize = sizeof( specData );
+        specialization.pData = specData;
+        stages[0].pSpecializationInfo = &specialization;
+        stages[1].pSpecializationInfo = &specialization;
+    }
 
     // Vertex input: match the VS dcl semantics with the original streams.
     std::vector<VkVertexInputBindingDescription> bindings;
@@ -2605,6 +2670,14 @@ void EdenRenderer::recordDrawImpl( const EdenMesh &mesh, const EdenMaterial &mat
     packet.FirstIndex = mesh.FirstIndex;
     packet.VertexOffset = mesh.VertexOffset;
     numDrawCalls++;
+    triangleCountTotal += mesh.IndexCount / 3;
+    // -logbigdraws <frame>: every draw of more than 20,000 triangles in that frame.
+    static const int32_t bigDrawFrame = CmdLine::GetArgInt( "-logbigdraws", -1 );
+    if ( bigDrawFrame >= 0 && pDevice->getFrameNumber() == static_cast<uint64_t>( bigDrawFrame ) &&
+         mesh.IndexCount > 60000 ) {
+        OTDU_LOG_INFO( "[bigdraw] %u triangles, material '%s', %s at %.0f %.0f %.0f\n", mesh.IndexCount / 3,
+                       material.Name.c_str(), pProgram->Name.c_str(), world.m[3][0], world.m[3][1], world.m[3][2] );
+    }
     // -logdrawfamilies: every 120 frames, the draws by shader family and how
     // many distinct (mesh, material) pairs they are - the instancing potential
     // (docs/PERF_PLAN.md 0a).

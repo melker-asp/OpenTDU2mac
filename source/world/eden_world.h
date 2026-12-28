@@ -339,6 +339,22 @@ private:
     // carve decides which quads survive (the split list is the drawn sheet;
     // the carved cells stay out of the structure like out of the draw).
     void buildHeightfieldBlas( Heightfield &terrain );
+    // The index lists of the terrain grids are ordered by square tiles of
+    // kTileQuads quads: tile t is the indices First[t]..First[t + 1].
+    static constexpr uint32_t kTileQuads = 32;
+    static constexpr uint32_t kTilesPerSide = ( kHeightfieldSize - 1 ) / kTileQuads;
+    static constexpr uint32_t kNumTiles = kTilesPerSide * kTilesPerSide;
+    struct GridTiles {
+        uint32_t First[kNumTiles + 1] = {};
+    };
+    // Appends the two triangles of every grid quad `include( x, z )` accepts.
+    template <typename Include>
+    static void AppendGridIndices( std::vector<uint32_t> &indices, GridTiles &tiles, Include &&include );
+    // Draws the tiles of a terrain grid that the current view can see (a run
+    // of neighbours is one draw). -noterraincull: the whole grid, always.
+    void drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, GPUBuffer *pIndices, uint32_t numIndices,
+                          const GridTiles &tiles, const EdenMaterial &material, const Vector3f &origin,
+                          const EdenDrawParams *pParams );
     // The BLAS through the retire ring (frames in flight still read it via
     // the TLAS), the position buffer through the deferred buffer deletes.
     void destroyHeightfieldRt( Heightfield &terrain );
@@ -349,6 +365,7 @@ private:
         std::vector<EdenMaterial> Materials;
         GPUBuffer *pBuffer = nullptr;
         std::vector<float> Heights;
+        std::vector<float> TileHeights; // lowest, highest of every tile (drawHeightfield)
         float Spacing = 3.0f;
         // The cells whose height crosses a tunnel / bridge node's volume
         // (MarkCarvedCells): drawn first without depth write (see draw), and
@@ -359,6 +376,7 @@ private:
         GPUBuffer *pSplitIndices = nullptr;
         GPUBuffer *pCarvedIndices = nullptr;
         uint32_t NumSplitIndices = 0;
+        GridTiles SplitTiles;
         uint32_t NumCarvedIndices = 0;
         bool bCarveIndicesDirty = true;
         bool bCarveMaterialDirty = true;
@@ -480,6 +498,7 @@ private:
         EdenModel Objects;
         GPUBuffer *pIndexBuffer = nullptr; // quads not covered by loaded sectors
         uint32_t NumIndices = 0;
+        GridTiles Tiles;
         bool bIndicesDirty = true;
         std::vector<EdenMaterial *> NeonMaterials;
         std::vector<std::pair<EdenMaterial *, EdenNeons::Blink>> NeonBlinks;
@@ -500,6 +519,7 @@ private:
     GPUBuffer *pGridBuffer;   // shared heightfield texcoords (x, z)
     GPUBuffer *pGridIndices;  // shared heightfield triangles
     uint32_t numGridIndices;
+    GridTiles gridTiles;
     std::vector<std::unique_ptr<Sector>> sectors;
     std::vector<std::unique_ptr<Area>> areas;
     std::unordered_set<uint32_t> failedSectors; // row * 1024 + column
@@ -551,6 +571,7 @@ private:
     Heightfield islandTerrain;
     GPUBuffer *pIslandIndexBuffer = nullptr; // quads not covered by loaded areas
     uint32_t numIslandIndices = 0;
+    GridTiles islandTiles;
     bool bIslandIndicesDirty = true;
     bool bIslandTerrainEnabled = false;
     bool bAreasEnabled = true;

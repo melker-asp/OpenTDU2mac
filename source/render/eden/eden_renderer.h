@@ -280,6 +280,7 @@ public:
     // recording (docs/PERF_PLAN.md 0a).
     double getRecordMsTotal() const { return recordMsTotal; }
     uint64_t getRecordCountTotal() const { return recordCountTotal; }
+    uint64_t getTriangleCountTotal() const { return triangleCountTotal; }
     inline const Matrix4x4f &getViewProjection() const { return viewProjection; }
     // Shadow casters: the light view-projection in double; while set, the
     // world-view-projection constant is formed from it in double (the float
@@ -296,6 +297,10 @@ public:
     // isBoxVisible). The intro culls its avatars and cars per pass with it:
     // every pass used to submit all 31 PNJs.
     bool isSphereVisible( const Vector3f &center, float radius ) const;
+    // The world box against the frustum and the near plane (for the sea's
+    // mirror that is the water surface). Not for shadow casters, which still
+    // cast from before the near plane; the occlusion grid is not asked.
+    bool isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const;
     inline const EdenSceneParams &getSceneParams() const { return scene; }
 
     // Occlusion probe (-occlusionprobe, a measurement, not a cull): while
@@ -475,6 +480,7 @@ private:
     Matrix4x4f viewProjection;
     const Matrix4x4d *pPreciseViewProjection = nullptr;
     Vector4f frustumPlanes[5]; // left, right, bottom, top, far (inside: dot >= 0)
+    Vector4f nearPlane;        // the same for z >= 0
     bool bProbeRecording = false;
     std::vector<ProbeDraw> probeDraws;
     mutable Vector3f probeMin;
@@ -535,6 +541,7 @@ private:
     uint64_t parallelFlushes = 0, parallelDraws = 0, inlineFlushDraws = 0;
     double recordMsTotal = 0.0;
     uint64_t recordCountTotal = 0;
+    uint64_t triangleCountTotal = 0;
     bool bInScene;
     bool bReady;
 
@@ -543,6 +550,7 @@ private:
     struct PipelineState {
         uint32_t SrcBlend = 0, DstBlend = 0, CullMode = 0, BlendOp = 0, WriteMask = 0, DepthFunc = 0, BlendFactor = 0;
         bool bDepthTest = false, bDepthWrite = false, bBlended = false;
+        bool bAlphaTest = false; // only with specialized pipelines (UseSpecializedPipelines), else always false
     };
     static PipelineKey makePipelineKey( VkRenderPass pass, const EdenProgram *pProgram, const EdenMesh &mesh,
                                         const PipelineState &state );

@@ -41,6 +41,7 @@ public:
         float nearPlane = 0.8f; // projection planes (the composite depth)
         float farPlane = 40000.0f;
         float frameDelta = 0.0f; // s, the weather smoothing
+        GPUTexture *pViewPos = nullptr; // gViewPos of the Z pre-pass: what the world hides
     };
 
     bool initialize( RenderDevice &device );

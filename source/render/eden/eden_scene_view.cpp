@@ -178,6 +178,8 @@ struct SceneTimes {
     // and the draws it recorded (the rest is the scene traversal).
     double Record[Count] = {};
     uint64_t Draws[Count] = {};
+    uint64_t Triangles[Count] = {};
+    uint64_t LastTriangles = 0;
     double LastRecord = 0.0;
     uint64_t LastDraws = 0;
     const EdenRenderer *pRenderer = nullptr;
@@ -189,6 +191,7 @@ struct SceneTimes {
         if ( pRenderer != nullptr ) {
             LastRecord = pRenderer->getRecordMsTotal();
             LastDraws = pRenderer->getRecordCountTotal();
+            LastTriangles = pRenderer->getTriangleCountTotal();
         }
     }
     void mark( eStep step ) {
@@ -202,6 +205,8 @@ struct SceneTimes {
             Draws[step] += draws - LastDraws;
             LastRecord = record;
             LastDraws = draws;
+            Triangles[step] += pRenderer->getTriangleCountTotal() - LastTriangles;
+            LastTriangles = pRenderer->getTriangleCountTotal();
         }
     }
     void endFrame() {
@@ -226,8 +231,9 @@ struct SceneTimes {
             std::string line;
             char part[96];
             for ( uint32_t i = 0; i < Count; i++ ) {
-                snprintf( part, sizeof( part ), "  %s %.1f/%.1f ms %llu dr", kNames[i], Record[i] / Frames, Sum[i] / Frames,
-                          static_cast<unsigned long long>( Draws[i] / Frames ) );
+                snprintf( part, sizeof( part ), "  %s %.1f/%.1f ms %llu dr %llu ktri", kNames[i], Record[i] / Frames,
+                          Sum[i] / Frames, static_cast<unsigned long long>( Draws[i] / Frames ),
+                          static_cast<unsigned long long>( Triangles[i] / Frames / 1000 ) );
                 line += part;
             }
             OTDU_LOG_INFO( "[perf] record/pass:%s\n", line.c_str() );
@@ -2362,6 +2368,7 @@ void EdenSceneView::drawCloudLayer( const EdenSceneParams &params ) {
     if ( !fillCloudLayerParams( p, params ) ) {
         return;
     }
+    p.pViewPos = &pViewPosTarget->Color;
     volumetricClouds.marchAndAccumulate( gpRender->getDevice(), p );
 }
 

@@ -83,12 +83,32 @@ int32_t ProfileFromName( const char *pName ) {
     if ( name == "60" || name == "60fps" || name == "fps60" ) {
         return 6;
     }
+#if defined( __APPLE__ )
+    if ( name == "mac" ) {
+        return 7;
+    }
+#endif
     return 0;
+}
+
+// Pixels per point of the display the game is on: 2 on a Retina screen, 1 on
+// most others. Before SDL's video system is up (the first LoadGameOptions):
+// 2; the options are loaded again once the window exists.
+float DisplayPixelDensity() {
+    float density = 0.0f;
+    if ( gpRender != nullptr && gpRender->getDevice().getWindow() != nullptr ) {
+        density = SDL_GetWindowPixelDensity( gpRender->getDevice().getWindow() );
+    }
+    if ( density <= 0.0f && SDL_WasInit( SDL_INIT_VIDEO ) != 0 ) {
+        const SDL_DisplayMode *pMode = SDL_GetDesktopDisplayMode( SDL_GetPrimaryDisplay() );
+        density = pMode != nullptr ? pMode->pixel_density : 0.0f;
+    }
+    return density > 0.0f ? density : 2.0f;
 }
 } // namespace
 
 void ApplyQualityProfile( GameOptions &options, int32_t profile ) {
-    profile = Clamp( profile, 0, 6 );
+    profile = Clamp( profile, 0, GameOptions::kNumProfiles - 1 );
     options.QualityProfile = profile;
     switch ( profile ) {
     case 1: // High: the retail look, no compromise (the default).
@@ -202,6 +222,27 @@ void ApplyQualityProfile( GameOptions &options, int32_t profile ) {
         options.EnvQuality = 2;
         options.TextureQuality = 2; // 4x
         break;
+    case 7: // Mac: the High look with the 3D scene at one pixel per point - a
+        // Retina window has four pixels per point. Hawaii city on an M2: about
+        // 70 fps like this, 38 with High. The menus and the HUD keep the full
+        // resolution.
+        options.VideoWidth = 0;
+        options.VideoHeight = 0;
+        options.RenderScale = Clamp( static_cast<int32_t>( 100.0f / DisplayPixelDensity() + 0.5f ), 50, 100 );
+        options.Upscaler = 1;
+        options.Sharpness = 2;
+        options.ColorGrading = 1;
+        options.Haze = 1;
+        options.SunFlare = 1;
+        options.Shadows = 1;
+        options.ShadowDistance = 100;
+        options.FpsLimit = 0;
+        options.HudQuality = 2;
+        options.OceanReflections = 2;
+        options.DrawDistance = 100;
+        options.EnvQuality = 3;
+        options.TextureQuality = 3; // 16x anisotropic: no measurable cost on the M2
+        break;
     default: // 0 Custom: keep the player's own values.
         break;
     }
@@ -213,6 +254,12 @@ GameOptions &GetGameOptions() {
 }
 
 void LoadGameOptions() {
+#if defined( __APPLE__ )
+    // What the player has not saved (no options.ini, or a key missing in it)
+    // starts from the Mac profile; the file and the command line come after.
+    ApplyQualityProfile( GetGameOptions(), 7 );
+    GetGameOptions().EnvQuality = -1; // not chosen: SystemPC.cpr / -envquality stand
+#endif
     std::ifstream file( OptionsPath() );
     if ( file ) {
         GameOptions &options = GetGameOptions();
@@ -273,7 +320,7 @@ void LoadGameOptions() {
         if ( profile > 0 ) {
             ApplyQualityProfile( options, profile );
         } else {
-            OTDU_LOG_WARN( "Unknown -profile '%s' (high, medium, low, 60, steamdeck, legiongo)\n", pProfile );
+            OTDU_LOG_WARN( "Unknown -profile '%s' (high, medium, low, 60, steamdeck, legiongo, mac)\n", pProfile );
         }
     }
     if ( const char *pHud = CmdLine::GetArgValue( "-hudquality" ) ) {

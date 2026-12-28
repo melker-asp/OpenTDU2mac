@@ -760,6 +760,101 @@ EdenWorld::EdenWorld()
 
 EdenWorld::~EdenWorld() { destroy(); }
 
+template <typename Include>
+void EdenWorld::AppendGridIndices( std::vector<uint32_t> &indices, GridTiles &tiles, Include &&include ) {
+    indices.reserve( kGridQuads * kGridQuads * 6 );
+    for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
+        tiles.First[tile] = static_cast<uint32_t>( indices.size() );
+        const uint32_t x0 = tile % kTilesPerSide * kTileQuads, z0 = tile / kTilesPerSide * kTileQuads;
+        for ( uint32_t z = z0; z < z0 + kTileQuads; z++ ) {
+            for ( uint32_t x = x0; x < x0 + kTileQuads; x++ ) {
+                if ( !include( x, z ) ) {
+                    continue;
+                }
+                const uint32_t i0 = z * kHeightfieldSize + x;
+                const uint32_t i1 = i0 + 1;
+                const uint32_t i2 = i0 + kHeightfieldSize;
+                const uint32_t i3 = i2 + 1;
+                // Winding: the heightfield materials cull D3DCULL_CW.
+                indices.insert( indices.end(), { i0, i2, i1, i1, i2, i3 } );
+            }
+        }
+    }
+    tiles.First[kNumTiles] = static_cast<uint32_t>( indices.size() );
+}
+
+void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, GPUBuffer *pIndices, uint32_t numIndices,
+                                 const GridTiles &tiles, const EdenMaterial &material, const Vector3f &origin,
+                                 const EdenDrawParams *pParams ) {
+    const Matrix4x4f world = Matrix4x4f::Translation( origin );
+    EdenMesh mesh = terrain.Mesh;
+    mesh.pIndexBuffer = pIndices;
+    mesh.IndexCount = numIndices;
+    static const bool bNoCull = CmdLine::HasArg( "-noterraincull" ) || CmdLine::HasArg( "-noobjcull" );
+    // A ray traced sheet (BlasAddress) stays one draw: the draw also puts the
+    // sheet in the traced scene, which needs all of it, once.
+    if ( bNoCull || mesh.BlasAddress != 0 || mesh.Strides[0] != 4 || terrain.Heights.empty() ) {
+        renderer.draw( mesh, material, world, pParams );
+        return;
+    }
+    if ( terrain.TileHeights.empty() ) {
+        terrain.TileHeights.reserve( kNumTiles * 2 );
+        for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
+            const uint32_t x0 = tile % kTilesPerSide * kTileQuads, z0 = tile / kTilesPerSide * kTileQuads;
+            float low = FLT_MAX, high = -FLT_MAX;
+            for ( uint32_t z = z0; z <= z0 + kTileQuads; z++ ) {
+                for ( uint32_t x = x0; x <= x0 + kTileQuads; x++ ) {
+                    const float height = terrain.Heights[z * kHeightfieldSize + x];
+                    low = Min( low, height );
+                    high = Max( high, height );
+                }
+            }
+            terrain.TileHeights.push_back( low );
+            terrain.TileHeights.push_back( high );
+        }
+    }
+    const float tileSize = kTileQuads * terrain.Spacing;
+    uint32_t runFirst = 0, runEnd = 0; // the indices waiting to be drawn
+    const auto flush = [&]() {
+        if ( runEnd > runFirst ) {
+            mesh.FirstIndex = runFirst;
+            mesh.IndexCount = runEnd - runFirst;
+            renderer.draw( mesh, material, world, pParams );
+        }
+    };
+    constexpr float kPad = 1.0f; // m, against rounding
+    // The occlusion grid is a few frames old, so a tile that comes into view
+    // can be that late. Beyond this distance that is a sliver of the horizon,
+    // close by it would be a hole in the ground.
+    constexpr float kOccludeDistance = 1000.0f;
+    const Vector3f camera = renderer.getSceneParams().CameraPosition;
+    for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
+        const uint32_t first = tiles.First[tile], end = tiles.First[tile + 1];
+        if ( first == end ) {
+            continue;
+        }
+        const float x = origin.x + static_cast<float>( tile % kTilesPerSide ) * tileSize;
+        const float z = origin.z + static_cast<float>( tile / kTilesPerSide ) * tileSize;
+        const Vector3f boxMin( x - kPad, origin.y + terrain.TileHeights[tile * 2] - kPad, z - kPad );
+        const Vector3f boxMax( x + tileSize + kPad, origin.y + terrain.TileHeights[tile * 2 + 1] + kPad, z + tileSize + kPad );
+        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) ) {
+            continue;
+        }
+        // Behind the buildings (main view): far tiles only, see kOccludeDistance.
+        const float dx = Max( 0.0f, Max( boxMin.x - camera.x, camera.x - boxMax.x ) );
+        const float dz = Max( 0.0f, Max( boxMin.z - camera.z, camera.z - boxMax.z ) );
+        if ( dx * dx + dz * dz > kOccludeDistance * kOccludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
+            continue;
+        }
+        if ( first != runEnd ) {
+            flush();
+            runFirst = first;
+        }
+        runEnd = end;
+    }
+    flush();
+}
+
 bool EdenWorld::initialize( EdenRenderer &renderer, const char *pIsland ) {
     destroy();
     pRenderer = &renderer;
@@ -783,17 +878,7 @@ bool EdenWorld::initialize( EdenRenderer &renderer, const char *pIsland ) {
         }
     }
     std::vector<uint32_t> indices;
-    indices.reserve( kGridQuads * kGridQuads * 6 );
-    for ( uint32_t z = 0; z < kGridQuads; z++ ) {
-        for ( uint32_t x = 0; x < kGridQuads; x++ ) {
-            const uint32_t i0 = z * kHeightfieldSize + x;
-            const uint32_t i1 = i0 + 1;
-            const uint32_t i2 = i0 + kHeightfieldSize;
-            const uint32_t i3 = i2 + 1;
-            // Winding: the heightfield materials cull D3DCULL_CW.
-            indices.insert( indices.end(), { i0, i2, i1, i1, i2, i3 } );
-        }
-    }
+    AppendGridIndices( indices, gridTiles, []( uint32_t, uint32_t ) { return true; } );
     RenderDevice &device = gpRender->getDevice();
     pGridBuffer = device.createBuffer( grid.size() * sizeof( float ), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, grid.data() );
     pGridIndices = device.createBuffer( indices.size() * sizeof( uint32_t ), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
@@ -2941,18 +3026,8 @@ void EdenWorld::updateIslandIndices() {
         }
     }
     std::vector<uint32_t> indices;
-    for ( uint32_t z = 0; z < kGridQuads; z++ ) {
-        for ( uint32_t x = 0; x < kGridQuads; x++ ) {
-            if ( covered[z * kGridQuads + x] ) {
-                continue;
-            }
-            const uint32_t i0 = z * kHeightfieldSize + x;
-            const uint32_t i1 = i0 + 1;
-            const uint32_t i2 = i0 + kHeightfieldSize;
-            const uint32_t i3 = i2 + 1;
-            indices.insert( indices.end(), { i0, i2, i1, i1, i2, i3 } );
-        }
-    }
+    AppendGridIndices( indices, islandTiles,
+                       [&]( uint32_t x, uint32_t z ) { return covered[z * kGridQuads + x] == 0; } );
     if ( indices.empty() ) {
         return;
     }
@@ -3265,20 +3340,10 @@ void EdenWorld::updateAreaIndices( Area &area ) {
 
     const float spacing = area.Terrain.Spacing;
     std::vector<uint32_t> indices;
-    indices.reserve( kGridQuads * kGridQuads * 6 );
-    for ( uint32_t z = 0; z < kGridQuads; z++ ) {
-        for ( uint32_t x = 0; x < kGridQuads; x++ ) {
-            const Vector3f center( area.Origin.x + ( x + 0.5f ) * spacing, 0.0f, area.Origin.z + ( z + 0.5f ) * spacing );
-            if ( loaded.count( SectorRowColumn( getSectorAt( center ) ) ) != 0 ) {
-                continue;
-            }
-            const uint32_t i0 = z * kHeightfieldSize + x;
-            const uint32_t i1 = i0 + 1;
-            const uint32_t i2 = i0 + kHeightfieldSize;
-            const uint32_t i3 = i2 + 1;
-            indices.insert( indices.end(), { i0, i2, i1, i1, i2, i3 } );
-        }
-    }
+    AppendGridIndices( indices, area.Tiles, [&]( uint32_t x, uint32_t z ) {
+        const Vector3f center( area.Origin.x + ( x + 0.5f ) * spacing, 0.0f, area.Origin.z + ( z + 0.5f ) * spacing );
+        return loaded.count( SectorRowColumn( getSectorAt( center ) ) ) == 0;
+    } );
     if ( indices.empty() ) {
         return;
     }
@@ -3303,23 +3368,16 @@ void EdenWorld::updateCarveBuffers( Sector &sector ) {
     RenderDevice &device = gpRender->getDevice();
     destroyCarveBuffers( sector );
     std::vector<uint32_t> split, carved;
-    split.reserve( numGridIndices );
     // Whole quads go to the carved buffer when any of their corners is
     // marked (a quad whose sheet crosses the tunnel wall would z-fight with
     // it half-drawn).
-    for ( uint32_t z = 0; z < kGridQuads; z++ ) {
-        for ( uint32_t x = 0; x < kGridQuads; x++ ) {
-            const uint32_t i0 = z * kHeightfieldSize + x;
-            const uint32_t i1 = i0 + 1;
-            const uint32_t i2 = i0 + kHeightfieldSize;
-            const uint32_t i3 = i2 + 1;
-            std::vector<uint32_t> &dst = ( terrain.Carved[i0] | terrain.Carved[i1] | terrain.Carved[i2] |
-                                           terrain.Carved[i3] )
-                                             ? carved
-                                             : split;
-            dst.insert( dst.end(), { i0, i2, i1, i1, i2, i3 } );
-        }
-    }
+    const auto isCarved = [&terrain]( uint32_t x, uint32_t z ) {
+        const uint32_t i0 = z * kHeightfieldSize + x, i2 = i0 + kHeightfieldSize;
+        return ( terrain.Carved[i0] | terrain.Carved[i0 + 1] | terrain.Carved[i2] | terrain.Carved[i2 + 1] ) != 0;
+    };
+    AppendGridIndices( split, terrain.SplitTiles, [&]( uint32_t x, uint32_t z ) { return !isCarved( x, z ); } );
+    GridTiles carvedTiles; // few quads: always drawn whole
+    AppendGridIndices( carved, carvedTiles, isCarved );
     if ( !split.empty() ) {
         terrain.pSplitIndices = device.createBuffer( split.size() * sizeof( uint32_t ),
                                                      VK_BUFFER_USAGE_INDEX_BUFFER_BIT, split.data() );
@@ -3424,12 +3482,10 @@ void EdenWorld::draw( EdenRenderer &renderer, const Vector3f &cameraPosition ) {
             updateIslandIndices();
         }
         if ( numIslandIndices > 0 ) {
-            EdenMesh mesh = islandTerrain.Mesh;
-            mesh.pIndexBuffer = pIslandIndexBuffer;
-            mesh.IndexCount = numIslandIndices;
             EdenDrawParams wetParams;
-            renderer.draw( mesh, islandTerrain.Materials[0], Matrix4x4f::Identity(),
-                           BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
+            drawHeightfield( renderer, islandTerrain, pIslandIndexBuffer, numIslandIndices, islandTiles,
+                             islandTerrain.Materials[0], Vector3f( 0.0f, 0.0f, 0.0f ),
+                             BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
         }
     }
     for ( auto &pArea : areas ) {
@@ -3441,14 +3497,11 @@ void EdenWorld::draw( EdenRenderer &renderer, const Vector3f &cameraPosition ) {
             updateAreaIndices( area );
         }
         if ( area.NumIndices > 0 && !area.Terrain.Materials.empty() ) {
-            EdenMesh mesh = area.Terrain.Mesh;
-            mesh.pIndexBuffer = area.pIndexBuffer;
-            mesh.IndexCount = area.NumIndices;
             // The area permutation (S_USERTYPE4 = 1) uses a 24 m grid.
-            const Matrix4x4f world = Matrix4x4f::Translation( area.Origin );
             EdenDrawParams wetParams;
-            renderer.draw( mesh, area.Terrain.Materials[0], world,
-                           BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
+            drawHeightfield( renderer, area.Terrain, area.pIndexBuffer, area.NumIndices, area.Tiles, area.Terrain.Materials[0],
+                             area.Origin,
+                             BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
         }
     }
     // Area objects (area-local -o: the 768 m ocean tile of each sector cell
@@ -3486,21 +3539,20 @@ void EdenWorld::draw( EdenRenderer &renderer, const Vector3f &cameraPosition ) {
             if ( !sector.Terrain.Carved.empty() && sector.Terrain.bCarveIndicesDirty ) {
                 updateCarveBuffers( sector );
             }
-            EdenMesh mesh = sector.Terrain.Mesh;
             if ( sector.Terrain.NumCarvedIndices > 0 ) {
+                EdenMesh mesh = sector.Terrain.Mesh;
                 EdenDrawParams immediate;
                 mesh.pIndexBuffer = sector.Terrain.pCarvedIndices;
                 mesh.IndexCount = sector.Terrain.NumCarvedIndices;
                 mesh.BlasAddress = 0; // the carved quads are not in the BLAS
                 renderer.draw( mesh, sector.Terrain.Materials[1], world, &immediate );
             }
-            mesh.pIndexBuffer = sector.Terrain.pSplitIndices != nullptr ? sector.Terrain.pSplitIndices
-                                                                        : sector.Terrain.Mesh.pIndexBuffer;
-            mesh.IndexCount = sector.Terrain.pSplitIndices != nullptr ? sector.Terrain.NumSplitIndices
-                                                                      : sector.Terrain.Mesh.IndexCount;
+            const bool bSplit = sector.Terrain.pSplitIndices != nullptr;
             EdenDrawParams wetParams;
-            renderer.draw( mesh, sector.Terrain.Materials[0], world,
-                           BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
+            drawHeightfield( renderer, sector.Terrain, bSplit ? sector.Terrain.pSplitIndices : sector.Terrain.Mesh.pIndexBuffer,
+                             bSplit ? sector.Terrain.NumSplitIndices : sector.Terrain.Mesh.IndexCount,
+                             bSplit ? sector.Terrain.SplitTiles : gridTiles, sector.Terrain.Materials[0], sector.Origin,
+                             BuildWetTerrainParams( wetParams, renderer.getSceneParams(), terrainWet ) ? &wetParams : nullptr );
         }
         if ( sector.Objects.isLoaded() && !bNoObjects ) {
             // -lognearmesh x,z,r: once per sector, every object item (node, material, textures) whose world
