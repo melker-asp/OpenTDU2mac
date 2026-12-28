@@ -297,6 +297,9 @@ public:
     // isBoxVisible). The intro culls its avatars and cars per pass with it:
     // every pass used to submit all 31 PNJs.
     bool isSphereVisible( const Vector3f &center, float radius ) const;
+    // The world box against the frustum only, never the occlusion grid (the
+    // terrain tiles: the grid is some frames old, a late tile is a hole).
+    bool isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const;
     inline const EdenSceneParams &getSceneParams() const { return scene; }
 
     // Occlusion probe (-occlusionprobe, a measurement, not a cull): while

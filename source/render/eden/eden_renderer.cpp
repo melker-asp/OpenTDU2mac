@@ -1011,6 +1011,18 @@ bool EdenRenderer::isOccluded( const Vector3f &boxMin, const Vector3f &boxMax ) 
     return true;
 }
 
+bool EdenRenderer::isWorldBoxInFrustum( const Vector3f &boxMin, const Vector3f &boxMax ) const {
+    for ( const Vector4f &p : frustumPlanes ) {
+        // The corner farthest along the plane's normal.
+        const float d = p.x * ( p.x >= 0.0f ? boxMax.x : boxMin.x ) + p.y * ( p.y >= 0.0f ? boxMax.y : boxMin.y ) +
+                        p.z * ( p.z >= 0.0f ? boxMax.z : boxMin.z ) + p.w;
+        if ( d < 0.0f ) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool EdenRenderer::isSphereVisible( const Vector3f &center, float radius ) const {
     static const bool bNoCull = CmdLine::HasArg( "-noobjcull" );
     if ( bNoCull ) {
