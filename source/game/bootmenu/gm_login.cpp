@@ -327,6 +327,9 @@ void GMLogin::commitProfile() {
         setFocusedField( Field_Nickname, true );
         return;
     }
+    if ( GetPlayerProfile().StoryStep >= 1 ) {
+        ResetProfileForNewGame(); // -newprofile over a game in progress
+    }
     GetPlayerProfile().Name = name;
     SaveProfile( "new profile" );
     OTDU_LOG_INFO( "LOGIN: profile named '%s' (saved)\n", name.c_str() );
@@ -443,6 +446,9 @@ void GMLogin::tick( float deltaTime ) {
     case LS_NextMode:
         // FUN_009c9180: SCENARIOTUTORIAL = ON and no progression loaded:
         // AVATAR_CHOICE.
+        if ( GetPlayerProfile().StoryStep >= 1 ) {
+            ResetProfileForNewGame(); // -newgame over a game in progress
+        }
         nextMode = eGameMode::GM_AvatarChoice;
         setState( LS_Leave );
         break;

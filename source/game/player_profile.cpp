@@ -1221,6 +1221,23 @@ bool SaveProfile( const char *pReason ) {
     return true;
 }
 
+void ResetProfileForNewGame() {
+    const std::filesystem::path path = ProfilePath();
+    std::error_code ec;
+    if ( std::filesystem::exists( path, ec ) ) {
+        std::filesystem::copy_file( path, path.string() + ".old", std::filesystem::copy_options::overwrite_existing, ec );
+        if ( ec ) {
+            OTDU_LOG_WARN( "Profile: cannot copy '%s' to '.old'\n", path.string().c_str() );
+        }
+    }
+    const std::string name = GetPlayerProfile().Name;
+    GetPlayerProfile() = PlayerProfile();
+    GetPlayerProfile().Name = name;
+    OTDU_LOG_INFO( "Profile: new game, the old one is kept as '%s.old'\n", path.string().c_str() );
+}
+
+std::string GetProfileFolder() { return ProfilePath().parent_path().string(); }
+
 float GetSaveNoticeTime() {
     const uint64_t now = SDL_GetTicks();
     return now < noticeUntilMs
