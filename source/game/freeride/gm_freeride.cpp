@@ -8617,7 +8617,13 @@ void GMFreeRide::tick( float deltaTime ) {
                                 pool.PoolAlong = 2.0f;
                                 pool.PoolAcross = halfSpan + 0.5f;
                             }
-                            pool.Intensity = bReverse ? 1.0f : 0.7f;
+                            // By day the pool is as weak as the traffic's (0.22 / 0.55 = 0.4 [INF]); the
+                            // change follows car_headlights_intensity (0 by day, 1..2 at night [DATA]).
+                            // -daypool <x>: another day value (1 = as at night).
+                            static const float dayPool =
+                                CmdLine::HasArg( "-daypool" ) ? static_cast<float>( atof( CmdLine::GetArgValue( "-daypool" ) ) ) : 0.4f;
+                            const float lamps = pWeather != nullptr ? pWeather->getFloat( "car_headlights_intensity", 1.0f ) : 1.0f;
+                            pool.Intensity = ( bReverse ? 1.0f : 0.7f ) * ( dayPool + ( 1.0f - dayPool ) * Clamp( lamps, 0.0f, 1.0f ) );
                             if ( bReverse ) {
                                 pool.Tint = Vector4f( 1.0f, 1.0f, 1.0f, 0.42f ); // the white reverse lamps
                             }

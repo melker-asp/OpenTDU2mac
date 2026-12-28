@@ -197,6 +197,10 @@ Verified: night lot A/B -noheadlights, pool region mean pixel diff 38.46
 TD_ShadowBox translation (retail art + per-function boxes), traffic brake
 pools.
 
+The brake / reverse pool of the player's car by day: 0.4 x the night value [INF], the same ratio the traffic pools use
+(0.22 / 0.55). The change between them follows `car_headlights_intensity` (0 by day, 1.0 .. 2.0 at night [DATA]).
+`-daypool <x>` sets another day value (1 = as at night).
+
 ### 7.1 The pool falloff and the road offset (session 2026-11-02, owner report)
 
 The owner on the merged build: *"headlight cast seems square and doesn't seem
