@@ -180,7 +180,8 @@ bool ApplyStoryGrants() {
 
 // The first spot of an island whose bank name starts with the prefix ("EAIR" = the airport): its road-side entrance
 // (second point, heading2) or, when unset, its own position.
-bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vector3f &outPosition, float &outHeading ) {
+bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vector3f &outPosition, float &outHeading,
+                           Vector3f *pOutCentre = nullptr ) {
     std::vector<uint8_t> data;
     if ( gpFile == nullptr ||
          !gpFile->loadFile( ( gpFile->getBankFolder() + "islands/" + island + "/level/spots.bin" ).c_str(), data ) ||
@@ -205,6 +206,9 @@ bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vecto
         }
         outPosition = entrance;
         outHeading = heading;
+        if ( pOutCentre != nullptr ) {
+            memcpy( pOutCentre, data.data() + offset + 0x10, 12 ); // the building: the frame of its scenes
+        }
         return true;
     }
     return false;
@@ -3413,6 +3417,8 @@ void GMFreeRide::tickWorldSpots( float deltaTime, const Vector3f &carPosition, f
                 // movie (the story used-car dealer's), FREERIDE comes back at
                 // the door. -nativedealer keeps the walk + the native panels.
                 return;
+            } else if ( playSchoolIntro( nearName ) ) {
+                return;
             } else {
                 bEntered = interior.enter( nearName, islandName );
             }
@@ -4124,24 +4130,119 @@ void GMFreeRide::playCupScene( const LicenseInfo &cup ) {
     request = CinViewerRequest();
     request.Bank = "scenarics/cinematics/cups/cup_win.bnk";
     request.Cinematic = scene.pCinematic;
-    request.Next = eGameMode::GM_FreeRide;
-    request.bFromStory = true;
-    request.Island = cup.Island == 0 ? "ibiza" : "hawai";
     request.ExteriorPrefix = scene.pExterior;
     request.PickX = scene.X;
     request.PickZ = scene.Z;
     request.CarActor = scene.pCarActor;
+    // The credits: C_GENERIQUE's bank (scenarics/cinematics/intro/generique) is not in the PC archives, so the
+    // game's other credits, the map screen's roll, follow C_WIN_GAME [INF: nothing that requests them was found].
+    request.bCredits = bGameWon;
+    OTDU_LOG_INFO( "FREERIDE: cup '%s' won -> %s\n", cup.Name.c_str(), scene.pCinematic );
+    playPrizeScene();
+}
+
+void GMFreeRide::playChampionshipScene( const LicenseInfo &championship, int32_t rank ) {
+    // CINE kinds 0x18..0x27: the end of a championship at the class's school, C_<class>_<WIN|PODIUM|LOOSE>_<rival> or
+    // one of the numbered wins (0xd5f0b0 the cinematic, 0xd611b6 ... the bank and the spot) [CODE].
+    const int32_t category = championship.VehicleCategory[0];
+    const char *pClass = VehicleClassName( category );
+    if ( pClass == nullptr || pClass[0] == '\0' ) {
+        return;
+    }
+    const bool bHigh = championship.Order == 2;
+    const char *pRival, *pBank, *pWins, *pSchool;
+    int32_t wins = 3;
+    bool bOwnWin = false; // C_A7_WIN_TESS, C_A3_WIN_STUART, C_B4_WIN_RYAN, C_C4_WIN_MIAMI
+    if ( category <= 7 ) {
+        pRival = category < 4 ? "STUART" : "TESS";
+        pBank = "asphalt/sta_winloosepodium.bnk";
+        pWins = "ASPHALT";
+        pSchool = "ERS_A";
+        wins = 7;
+        bOwnWin = ( category == 3 || category == 7 ) && !bHigh;
+    } else if ( category <= 13 ) {
+        pRival = category == 11 ? "CHRIS" : "RYAN";
+        pBank = "offroad/stb_winloosepodium.bnk";
+        pWins = "DIRT";
+        pSchool = "ERS_B";
+        bOwnWin = category == 12 && !bHigh;
+    } else {
+        pRival = "MIAMI";
+        pBank = "classic/stc_winloosepodium.bnk";
+        pWins = "CLASSIC";
+        pSchool = "ERS_C";
+        bOwnWin = category == 17 && !bHigh;
+    }
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    if ( rank == 1 && !bOwnWin ) {
+        request.Cinematic = std::string( "C_" ) + pWins + "_0" + std::to_string( 1 + rand() % wins );
+    } else {
+        // The asphalt bank has no scenes of its own for the "high" championships [DATA].
+        request.Cinematic = std::string( "C_" ) + pClass + ( bHigh && category > 7 ? "H" : "" ) +
+                            ( rank == 1 ? "_WIN_" : rank <= 3 ? "_PODIUM_" : "_LOOSE_" ) + pRival;
+    }
+    request.Bank = std::string( "scenarics/cinematics/" ) + pBank;
+    Vector3f entrance, school;
+    float heading = 0.0f;
+    if ( FindSpotByBankPrefix( islandName, pSchool, entrance, heading, &school ) ) {
+        request.PickX = school.x;
+        request.PickZ = school.z;
+    }
+    request.ExteriorPrefix = ToLower( std::string( pSchool ) );
+    request.bPlayerCar = true;
+    request.Car = carDesc;
+    request.CarActor = "PLAYER_CAR";
+    OTDU_LOG_INFO( "FREERIDE: championship '%s' over, rank %d -> %s\n", championship.Name.c_str(), rank, request.Cinematic.c_str() );
+    playPrizeScene();
+}
+
+bool GMFreeRide::playSchoolIntro( const std::string &spot ) {
+    // CINE kinds 5 / 6 / 7: C_FIRST_INTRO at the first visit to a racing school of Ibiza [CODE the kinds; INF the
+    // moment]. The car is at the school's entrance again after it.
+    if ( islandName != "ibiza" || spot.compare( 0, 4, "ERS_" ) != 0 || spot.size() < 5 ) {
+        return false;
+    }
+    const char letter = static_cast<char>( toupper( static_cast<unsigned char>( spot[4] ) ) );
+    const char *pBank = letter == 'A' ? "asphalt/sta_firstintro.bnk" : letter == 'B' ? "offroad/stb_firstintro.bnk"
+                                                                                     : "classic/stc_firstintro.bnk";
+    int32_t &seen = GetPlayerProfile().PhoneState[std::string( "SchoolIntro" ) + letter];
+    if ( seen != 0 || CmdLine::HasArg( "-noschoolintro" ) ) {
+        return false;
+    }
+    seen = 1;
+    SaveProfile( "school intro" );
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = std::string( "scenarics/cinematics/" ) + pBank;
+    request.Cinematic = "C_FIRST_INTRO";
+    Vector3f entrance, school;
+    float heading = 0.0f;
+    const std::string prefix = std::string( "ERS_" ) + letter;
+    if ( FindSpotByBankPrefix( islandName, prefix.c_str(), entrance, heading, &school ) ) {
+        request.PickX = school.x;
+        request.PickZ = school.z;
+    }
+    request.ExteriorPrefix = ToLower( prefix );
+    request.InteriorBank = std::string( "interior/irs_" ) + static_cast<char>( tolower( letter ) ) + ".bnk"; // 0xd605ba [CODE]
+    request.CarActor = "CIN_CAR";
+    OTDU_LOG_INFO( "FREERIDE: first visit to %s -> %s\n", spot.c_str(), request.Bank.c_str() );
+    playPrizeScene();
+    return true;
+}
+
+void GMFreeRide::playPrizeScene() {
+    CinViewerRequest &request = GetCinViewerRequest();
+    request.Next = eGameMode::GM_FreeRide;
+    request.bFromStory = true;
+    request.Island = islandName;
     // The drive goes on where the last race ended [INF].
     const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
     request.bReturnAt = true;
     request.ReturnPosition = carWorld.getTranslation();
     request.ReturnYaw = std::atan2( forward.x, forward.z );
-    // The credits: C_GENERIQUE's bank (scenarics/cinematics/intro/generique) is not in the PC archives, so the
-    // game's other credits, the map screen's roll, follow C_WIN_GAME [INF: nothing that requests them was found].
-    request.bCredits = bGameWon;
     hud.closeEnterSpot();
     hud.closeGoal();
-    OTDU_LOG_INFO( "FREERIDE: cup '%s' won -> %s\n", cup.Name.c_str(), scene.pCinematic );
     pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
 }
 
@@ -4532,6 +4633,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             GetPlayerProfile().ChampRacePoints[test] = racePoints;
         }
         const LicenseInfo *pCupWon = nullptr;
+        const LicenseInfo *pChampionshipOver = nullptr;
+        int32_t championshipRank = 1;
         if ( result == LicenseTest::eResult::Passed || bChampFinish ) {
             PlayerProfile &profile = GetPlayerProfile();
             auto best = profile.PassedTests.find( test );
@@ -4585,6 +4688,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                         }
                         OTDU_LOG_INFO( "FREERIDE: championship '%s' points: player %d, rank %d\n", pChampionship->Name.c_str(),
                                        totals["PLAYER"], rank );
+                        pChampionshipOver = pChampionship;
+                        championshipRank = rank;
                         const std::string suffix = std::string( pClass ) + ( pChampionship->Order == 2 ? "H" : "" );
                         static const char *const kMedals[3] = { "BRONZE", "SILVER", "GOLD" };
                         const int32_t medal = rank <= 3 ? 4 - rank : 0;
@@ -4620,6 +4725,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         }
         if ( pCupWon != nullptr ) {
             playCupScene( *pCupWon ); // after the save: a quit in the scene keeps the cup
+        } else if ( pChampionshipOver != nullptr ) {
+            playChampionshipScene( *pChampionshipOver, championshipRank );
         }
         // A duel: first place beats the rival and pays RACING_DUEL_<class> [DATA: DBRewardXP; CODE-dev 0x99d6a0 builds
         // "RACING_DUEL_%s"; INF: the cinematics DUEL_WIN_ / C_DUEL_ are not played].
