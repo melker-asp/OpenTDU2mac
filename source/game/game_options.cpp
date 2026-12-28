@@ -424,7 +424,10 @@ static bool ApplyFullscreenMode( SDL_Window *pWindow, int32_t &outWidth, int32_t
                                      std::abs( ppModes[i]->h - options.VideoHeight );
             const int32_t bestDistance =
                 std::abs( pBest->w - options.VideoWidth ) + std::abs( pBest->h - options.VideoHeight );
-            if ( distance < bestDistance ) {
+            // Same size twice = a Mac's plain and Retina mode: the sharper one,
+            // as in the window (the density is 1 everywhere else).
+            if ( distance < bestDistance ||
+                 ( distance == bestDistance && ppModes[i]->pixel_density > pBest->pixel_density ) ) {
                 pBest = ppModes[i];
             }
         }
@@ -463,8 +466,16 @@ static void ApplyWindowMode() {
     static int32_t appliedHeight = -1;
     const int32_t mode = EffectiveWindowMode();
     const GameOptions &options = GetGameOptions();
-    const int32_t width = mode != GameOptions::kWindowModeWindowed ? options.VideoWidth : -1;
-    const int32_t height = mode != GameOptions::kWindowModeWindowed ? options.VideoHeight : -1;
+#if defined( __APPLE__ )
+    // A display mode on macOS switches the whole screen and takes it from the
+    // other programs: that is the exclusive mode. Borderless stays the desktop's
+    // own full screen (its own Space, Cmd+Tab works); the render scale sets the cost.
+    const bool bUsesDisplayMode = mode == GameOptions::kWindowModeFullscreen;
+#else
+    const bool bUsesDisplayMode = mode != GameOptions::kWindowModeWindowed;
+#endif
+    const int32_t width = bUsesDisplayMode ? options.VideoWidth : -1;
+    const int32_t height = bUsesDisplayMode ? options.VideoHeight : -1;
     if ( mode == appliedMode && width == appliedWidth && height == appliedHeight ) {
         return;
     }
@@ -475,6 +486,8 @@ static void ApplyWindowMode() {
         // Leaving fullscreen restores the bordered window at the video size.
         bApplied = SDL_SetWindowFullscreen( pWindow, false ) &&
                    SDL_SetWindowBordered( pWindow, true );
+    } else if ( !bUsesDisplayMode ) {
+        bApplied = SDL_SetWindowFullscreenMode( pWindow, nullptr ) && SDL_SetWindowFullscreen( pWindow, true );
     } else {
         // Both fullscreen flavors ride the display mode closest to the video
         // size; a null mode = the borderless fullscreen desktop, only while no
