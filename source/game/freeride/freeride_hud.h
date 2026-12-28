@@ -533,7 +533,7 @@ private:
         float CarX = 0.0f, CarZ = 0.0f, HeadingX = 0.0f, HeadingZ = 0.0f;
         float Zoom = 1.0f;
         float RectX = 0.0f, RectY = 0.0f, RectW = 0.0f, RectH = 0.0f;
-        size_t TriangleCount = static_cast<size_t>( -1 );
+        uint32_t CollisionRevision = 0xffffffffu;
         const VehicleWorldCollision *pCollision = nullptr;
         const std::vector<Vector3f> *pRoute = nullptr;
         size_t RouteSize = 0;
@@ -547,7 +547,7 @@ private:
         // ~5 % of the main thread when run every rebuild) runs again.
         std::vector<Vector3f> RoadTriangles;
         float QueryX = 0.0f, QueryZ = 0.0f, QueryRadius = 0.0f;
-        size_t QueryTriangleCount = static_cast<size_t>( -1 );
+        uint32_t QueryRevision = 0xffffffffu;
         const VehicleWorldCollision *pQueryCollision = nullptr;
     } minimapCache_;
     void drawZone( Renderer2D &renderer );

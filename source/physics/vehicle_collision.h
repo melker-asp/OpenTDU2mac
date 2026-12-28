@@ -3,6 +3,7 @@
 #include "core/math.h"
 
 #include <functional>
+#include <future>
 #include <set>
 #include <string>
 
@@ -59,9 +60,13 @@ public:
     // once per sector; same brick layout as EdenWorld).
     void streamAround( const Vector3f &position, int32_t sectorRadius );
     // Load-ahead: at most one not yet loaded sector of the square, the one
-    // nearest 'ahead' first (EdenWorld::preloadOne's twin). True when one was
-    // loaded.
+    // nearest 'ahead' first (EdenWorld::preloadOne's twin). The sector is read
+    // and built on a worker thread and attached by a later call. False when the
+    // square is complete.
     bool preloadOne( const Vector3f &position, const Vector3f &ahead, int32_t sectorRadius );
+    // Drops the sectors outside the square (streamed back in when the car returns); what was added by hand stays.
+    // Without this every sector ever visited stayed in memory.
+    uint32_t unloadFar( const Vector3f &position, int32_t sectorRadius );
     void clear();
     // Extra collision (spot banks: <spot>_sc_*.shk in the spot frame).
     void addCollision( const HavokCollision &collision, const Matrix4x4f &toWorld, bool bRoad );
@@ -108,7 +113,9 @@ public:
     void forEachRoadTriangle( const Vector3f &center, float radius,
                               const std::function<void( const Vector3f &, const Vector3f &, const Vector3f & )> &callback ) const;
 
-    inline size_t getNumTriangles() const { return triangles.size(); }
+    size_t getNumTriangles() const;
+    // Changes whenever collision is added or dropped (the minimap's cache key).
+    inline uint32_t getRevision() const { return revision; }
     // Debug (-scanroadsurface): triangle count per mesh material value, road / other meshes.
     void logMaterialHistogram() const;
     // Debug: the materials of every triangle (any height) over the point (x, z): 'R' road / 'S' static + value.
@@ -148,19 +155,40 @@ private:
     float flatHeight = 0.0f;
     float flatFriction = 0.7f;
     HeightFunction heightFunction;
-    std::vector<Triangle> triangles;
-    std::vector<Box> boxes;
-    std::vector<Capsule> capsules;
-    std::unordered_map<uint64_t, std::vector<uint32_t>> triangleCells; // cell key -> triangles
-    std::unordered_map<uint64_t, std::vector<uint32_t>> boxCells;
-    std::unordered_map<uint64_t, std::vector<uint32_t>> capsuleCells;
-    std::unordered_set<uint32_t> loadedSectors; // row * 1024 + column
+    using CellMap = std::unordered_map<uint64_t, std::vector<uint32_t>>; // cell key -> primitives
+    // The primitives of one sector (or of everything added by hand) with their own cells: a worker builds a sector on
+    // its own, and attaching or dropping it is one step on the main thread.
+    struct Chunk {
+        uint32_t Sector = kManualChunk; // row * 1024 + column
+        std::vector<Triangle> Triangles;
+        std::vector<Box> Boxes;
+        std::vector<Capsule> Capsules;
+        CellMap TriangleCells, BoxCells, CapsuleCells;
+        // The cells in use: a query skips the chunks it cannot touch.
+        int32_t CellX0 = INT32_MAX, CellX1 = INT32_MIN, CellZ0 = INT32_MAX, CellZ1 = INT32_MIN;
+
+        inline bool touches( int32_t x0, int32_t x1, int32_t z0, int32_t z1 ) const {
+            return x1 >= CellX0 && x0 <= CellX1 && z1 >= CellZ0 && z0 <= CellZ1;
+        }
+    };
+    static constexpr uint32_t kManualChunk = 0xffffffffu; // addCollision / addStaticTriangles
+    std::vector<std::unique_ptr<Chunk>> chunks;
+    std::unordered_set<uint32_t> loadedSectors; // row * 1024 + column, also those without a bank or on the worker
+    std::future<std::unique_ptr<Chunk>> pendingChunk; // the sector the worker is building (preloadOne)
+    uint32_t pendingSector = kManualChunk;                // its key while pendingChunk is valid
+    uint32_t revision = 0;
 
     static uint64_t CellKey( int32_t x, int32_t z ) {
         return ( static_cast<uint64_t>( static_cast<uint32_t>( x ) ) << 32 ) | static_cast<uint32_t>( z );
     }
-    void loadSector( int32_t row, int32_t column );
-    void addLibraryInstances( const Bank &sectorBank, const std::string &name, const Vector3f &sectorOrigin );
+    // Reads and builds a sector (nullptr: no bank). Touches only the library and the folder name, which stay the same
+    // while a worker runs.
+    std::unique_ptr<Chunk> buildSector( int32_t row, int32_t column ) const;
+    void addLibraryInstances( Chunk &chunk, const Bank &sectorBank, const std::string &name, const Vector3f &sectorOrigin ) const;
+    void attachChunk( std::unique_ptr<Chunk> pChunk );
+    void finishPendingChunk(); // waits for the worker
+    Chunk &getManualChunk();
+    static void AddCollision( Chunk &chunk, const HavokCollision &collision, const Matrix4x4f &toWorld, bool bRoad );
 
     // Library.dhk: one hkpPhysicsSystem of fixed bodies (box / capsule /
     // sphere / MOPP mesh). Eden entries {u64 hash, u32 index, u32 type}:
@@ -176,6 +204,5 @@ private:
     // layout, e.g. x -20 m), the extra block holds the model-local pose
     // [DATA: small offsets, same rotations].
     std::vector<Matrix4x4f> libraryBodyCorrections;
-    void addCells( std::unordered_map<uint64_t, std::vector<uint32_t>> &cells, const Vector3f &boundsMin,
-                   const Vector3f &boundsMax, uint32_t index );
+    static void AddCells( Chunk &chunk, CellMap &cells, const Vector3f &boundsMin, const Vector3f &boundsMax, uint32_t index );
 };

@@ -2595,7 +2595,7 @@ void FreeRideHud::drawGauge( Renderer2D &renderer ) {
 void FreeRideHud::buildMinimapVertices( std::vector<Vertex2D> &vertices, const VehicleWorldCollision *pCollision,
                                         MinimapCache &cache ) {
     const float x0 = mapRectX, y0 = mapRectY, x1 = mapRectX + mapRectW, y1 = mapRectY + mapRectH;
-    const size_t triangleCount = pCollision != nullptr ? pCollision->getNumTriangles() : 0;
+    const uint32_t collisionRevision = pCollision != nullptr ? pCollision->getRevision() : 0;
     vertices.clear();
     PushQuad( vertices, { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 }, Rgba( 12, 14, 18, 255 ) );
     const Vector2f center( 0.5f * ( x0 + x1 ), y0 + 0.62f * mapRectH );
@@ -2677,14 +2677,14 @@ void FreeRideHud::buildMinimapVertices( std::vector<Vertex2D> &vertices, const V
         const float radius = mapRectW * mapMetersPerPixel();
         constexpr float kQueryMargin = 150.0f;
         const float dx = state.CarX - cache.QueryX, dz = state.CarZ - cache.QueryZ;
-        if ( cache.pQueryCollision != pCollision || cache.QueryTriangleCount != triangleCount ||
+        if ( cache.pQueryCollision != pCollision || cache.QueryRevision != collisionRevision ||
              radius + kQueryMargin * 0.5f > cache.QueryRadius ||
              dx * dx + dz * dz > kQueryMargin * kQueryMargin * 0.25f ) {
             cache.RoadTriangles.clear();
             cache.QueryX = state.CarX;
             cache.QueryZ = state.CarZ;
             cache.QueryRadius = radius + kQueryMargin;
-            cache.QueryTriangleCount = triangleCount;
+            cache.QueryRevision = collisionRevision;
             cache.pQueryCollision = pCollision;
             pCollision->forEachRoadTriangle( Vector3f( state.CarX, 0.0f, state.CarZ ), cache.QueryRadius,
                                              [&]( const Vector3f &a, const Vector3f &b, const Vector3f &c ) {
@@ -2859,9 +2859,9 @@ void FreeRideHud::drawMinimap( Renderer2D &renderer, const VehicleWorldCollision
     static const bool bNoCache = CmdLine::HasArg( "-nominimapcache" );
     MinimapCache &cache = minimapCache_;
     ++cache.Frame;
-    const size_t triangleCount = pCollision != nullptr ? pCollision->getNumTriangles() : 0;
+    const uint32_t collisionRevision = pCollision != nullptr ? pCollision->getRevision() : 0;
     const bool bChanged = !cache.bValid || bNoCache || pCollision != cache.pCollision ||
-                          triangleCount != cache.TriangleCount || std::fabs( state.CarX - cache.CarX ) > 0.75f ||
+                          collisionRevision != cache.CollisionRevision || std::fabs( state.CarX - cache.CarX ) > 0.75f ||
                           std::fabs( state.CarZ - cache.CarZ ) > 0.75f ||
                           std::fabs( state.HeadingX - cache.HeadingX ) > 0.01f ||
                           std::fabs( state.HeadingZ - cache.HeadingZ ) > 0.01f || std::fabs( minimapZoom_ - cache.Zoom ) > 0.004f ||
@@ -2884,7 +2884,7 @@ void FreeRideHud::drawMinimap( Renderer2D &renderer, const VehicleWorldCollision
         cache.bValid = true;
         cache.BuildFrame = cache.Frame;
         cache.pCollision = pCollision;
-        cache.TriangleCount = triangleCount;
+        cache.CollisionRevision = collisionRevision;
         cache.CarX = state.CarX;
         cache.CarZ = state.CarZ;
         cache.HeadingX = state.HeadingX;
