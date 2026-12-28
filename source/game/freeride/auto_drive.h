@@ -25,6 +25,8 @@ private:
     bool bRouted = false;
     float maxSpeed = 90.0f / 3.6f;
     float stuckTime = 0.0f;
+    float retryTime = 0.0f;  // s until a target without a route is tried again
+    float laneOffset = 0.0f; // metres to the right of the route line
     float logTime = 0.0f;
     float distance = 0.0f;
     float driveTime = 0.0f;

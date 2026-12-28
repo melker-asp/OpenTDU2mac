@@ -6,6 +6,7 @@
 
 namespace {
 constexpr float kStuckSeconds = 4.0f;
+constexpr float kLane = 2.2f; // m: the route is the middle of the road, on a motorway the crash barrier
 constexpr float kLateralGrip = 4.5f; // m/s2 the bends are taken with
 constexpr float kBraking = 4.0f;     // m/s2 planned ahead of a bend
 
@@ -20,6 +21,14 @@ Vector3f PointAt( const std::vector<Vector3f> &points, float along ) {
         along -= length;
     }
     return Vector3f( points.back().x, 0.0f, points.back().z );
+}
+
+// The same point, 'offset' metres to the right of the driving direction.
+Vector3f Lane( const std::vector<Vector3f> &points, float along, float offset ) {
+    const Vector3f point = PointAt( points, along );
+    const Vector3f direction = PointAt( points, along + 4.0f ) - PointAt( points, Max( 0.0f, along - 4.0f ) );
+    const float length = direction.length();
+    return length < 0.5f ? point : point + Vector3f( -direction.z, 0.0f, direction.x ) * ( offset / length );
 }
 
 float WrapAngle( float angle ) {
@@ -68,7 +77,9 @@ bool AutoDrive::tick( MapScreen &map, const Matrix4x4f &carWorld, float speedKmh
         numArrivals++;
         current = ( current + 1 ) % targets.size();
     }
-    if ( !bRouted ) {
+    retryTime = Max( retryTime - deltaTime, 0.0f );
+    if ( !bRouted && retryTime <= 0.0f ) {
+        retryTime = 5.0f; // some places (the casino island) have no roads to it
         map.setTarget( targets[current] );
         bRouted = true;
         OTDU_LOG_INFO( "AutoDrive: to %.0f,%.0f, %.1f km\n", targets[current].x, targets[current].z,
@@ -85,7 +96,9 @@ bool AutoDrive::tick( MapScreen &map, const Matrix4x4f &carWorld, float speedKmh
     const float along = Max( 0.0f, map.projectOnRoute( position, offset, tangent ) );
 
     // Pure pursuit: steer at a point of the route ahead of the car.
-    const Vector3f aim = PointAt( points, along + 7.0f + speed * 0.55f );
+    const float lookAhead = along + 7.0f + speed * 0.55f;
+    laneOffset = Max( kLane, laneOffset - 0.1f * deltaTime );
+    const Vector3f aim = Lane( points, lookAhead, laneOffset );
     const Vector3f toAim( aim.x - position.x, 0.0f, aim.z - position.z );
     const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
     const float error = WrapAngle( atan2f( toAim.x, toAim.z ) - atan2f( forward.x, forward.z ) );
@@ -120,10 +133,11 @@ bool AutoDrive::tick( MapScreen &map, const Matrix4x4f &carWorld, float speedKmh
     stuckTime = 0.0f;
     numResets++;
     // A little further along each time, or a bad spot would hold the car for ever.
+    laneOffset = Min( laneOffset + 1.5f, 8.0f ); // a wide centre strip: keep further to the right
     const float restart = along + 12.0f;
-    outPosition = PointAt( points, restart );
+    outPosition = Lane( points, restart, laneOffset );
     outPosition.y = position.y;
-    const Vector3f next = PointAt( points, restart + 8.0f );
+    const Vector3f next = Lane( points, restart + 8.0f, laneOffset );
     outHeading = atan2f( next.x - outPosition.x, next.z - outPosition.z );
     OTDU_LOG_INFO( "AutoDrive: stuck at %.0f,%.0f (%.0f m off the route%s), back on the route\n", position.x, position.z,
                    offset, bOver ? ", rolled over" : "" );
