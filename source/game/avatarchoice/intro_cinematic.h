@@ -64,6 +64,7 @@ public:
         // spot-local) from the exterior bank: C_SOLAR_CROWN_E is authored 2.45 m off the house's stair axis
         // [DATA], see gm_cine.cpp. Door props stay on the house.
         Vector3f SceneLocalOffset = Vector3f( 0.0f, 0.0f, 0.0f );
+        bool bGroundPnjs = false; // put each character's feet on the ground within 0.6 m (a scene raised by SceneLocalOffset)
         std::string ExteriorBank = "islands/ibiza/exterior/eph_l3di.bnk";
         std::string ExteriorPrefix = "eph_l3di";
         bool bWorld = true;
@@ -301,6 +302,10 @@ public:
     // The bank's Entity__CinCar id_car of that name, -1 when it has none.
     int32_t getCinCarId( const std::string &entity ) const;
     bool loadRivalCar( const CinematicCar::Desc &desc, const std::string &actor );
+    // The names of the bank's Entity__CinCar cars (the championship intros park up to eight).
+    std::vector<std::string> getCinCarNames() const;
+    // One more car driven by the .sce actor of that name, shown only while a cinematic of the bank animates it.
+    bool addActorCar( const CinematicCar::Desc &desc, const std::string &actor );
     // Showroom cars (SHOP mode: the shop scene slots, FUN_00a4fea0 /
     // FUN_00a4fd50): a car resting at an Entity__PosCam of the scene bank
     // (Entity__ShopData PosCams[slot]), on the scene collision floor.
@@ -700,6 +705,8 @@ private:
         Vector3f LookTarget;
         bool bLookAt = false;
         float LookAt[2] = {};
+        Vector3f SeatOffset; // the driver seat adjustment of its sex in the car SeatCar (IKOffsetDB)
+        int32_t SeatCar = -1;
     };
     // Entity__Light of the scene (FUN_00a4c7a0 light entry), world space.
     struct Light {
@@ -777,10 +784,11 @@ private:
     CinematicCar rivalCar;
     std::string rivalActorName;
     bool bRivalEnvironment = false;
-    bool computeRivalCarWorld( Matrix4x4f &outWorld ) const;
+    bool computeActorCarWorld( const CinematicCar &actorCar, const std::string &actor, Matrix4x4f &outWorld ) const;
     struct ShowCar {
         std::unique_ptr<CinematicCar> Car;
         std::string RestEntity;
+        std::string Actor; // addActorCar: the .sce actor that places it, instead of RestEntity
         bool bVisible = true;
         bool bEnvironment = false;
     };
@@ -854,6 +862,8 @@ private:
     } driverIK;
     bool bDriverIKLoaded = false;
     bool loadDriverIKOffsets( int32_t idCar, bool bWoman );
+    // The driver seat of the scene car a character sits in (its last avmN:<car> message), false on foot.
+    bool computePnjSeat( Pnj &pnj, const CinematicScene &scene, const CinematicScene::Object &object, float sceneTime, Matrix4x4f &outWorld );
     bool bPlayerSeated = false;
     void updateSeatedPlayer();
     // The walk-mode emote / self-view state (playPlayerEmote).

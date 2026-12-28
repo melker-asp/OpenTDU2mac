@@ -47,6 +47,8 @@ struct CinViewerRequest {
     std::string StartQuest; // copied to the StoryHandoff when the scene hands over to the drive
     int32_t RivalCarId = -1;       // a second scene car (the duels' DUEL_CAR actor): the rival's _id_car
     std::string RivalActor;
+    bool bBankCars = false; // every car the bank itself brings (Entity__CinCar), and no default car when it has none: the championship intros
+    float SceneLift = 0.0f; // metres the scene is raised over the spot, its characters then set on the ground (0 = as authored)
     std::string PnjConfig; // the DBPNJ config of a scene NPC the entities leave empty (IntroCinematic::Setup::EmptyPnjConfig)
     // Cinematics of the same bank played after Cinematic, in order (the car
     // wash: C_INTRO_E_1 -> C_WASHING -> C_OUTRO); the end of the last one ends

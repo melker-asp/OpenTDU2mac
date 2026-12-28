@@ -242,6 +242,8 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
             setup.ExteriorBank = "islands/" + request.Island + "/exterior/" + request.ExteriorPrefix + ".bnk";
         }
     }
+    setup.SceneLocalOffset.y += request.SceneLift;
+    setup.bGroundPnjs = request.SceneLift != 0.0f;
     if ( request.bSceneAt ) {
         setup.bSceneAt = true;
         setup.bAnchorToCar = request.bAnchorToCar || CmdLine::HasArg( "-cinanchor" );
@@ -304,7 +306,20 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
     if ( !request.bPlayerCar && cinCarId > 0 && CinematicCar::DescFromDatabase( cinCarId, sceneCar ) ) {
         OTDU_LOG_INFO( "CINVIEWER: %s = car %d '%s'\n", request.CarActor.c_str(), cinCarId, sceneCar.FileName.c_str() );
     }
-    cinematic.loadCar( sceneCar, "D_CAR", cinCarId >= 0 ? request.CarActor : "CIN_CAR", request.CarActor );
+    if ( !request.bBankCars || request.bPlayerCar || cinCarId >= 0 ) {
+        cinematic.loadCar( sceneCar, "D_CAR", cinCarId >= 0 ? request.CarActor : "CIN_CAR", request.CarActor );
+    }
+    if ( request.bBankCars ) {
+        for ( const std::string &name : cinematic.getCinCarNames() ) {
+            const int32_t id = cinematic.getCinCarId( name );
+            CinematicCar::Desc desc;
+            if ( name == request.CarActor || id < 0 ) {
+                continue;
+            }
+            const bool bAdded = CinematicCar::DescFromDatabase( id, desc ) && cinematic.addActorCar( desc, name );
+            OTDU_LOG_INFO( "CINVIEWER: %s = car %d '%s'%s\n", name.c_str(), id, desc.FileName.c_str(), bAdded ? "" : " NOT LOADED" );
+        }
+    }
     if ( request.RivalCarId >= 0 ) {
         CinematicCar::Desc rivalDesc;
         if ( CinematicCar::DescFromDatabase( request.RivalCarId, rivalDesc ) ) {

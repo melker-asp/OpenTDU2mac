@@ -66,8 +66,8 @@ const std::string &CinematicScene::Property::valueAt( float time ) const {
     return *pValue;
 }
 
-Vector3f CinematicScene::Object::samplePosition( float time ) const {
-    const Track *pTrack = findTrack( kTrackPosition );
+Vector3f CinematicScene::Object::sampleVector( uint32_t trackId, float time ) const {
+    const Track *pTrack = findTrack( trackId );
     if ( pTrack == nullptr || pTrack->NumComponents < 3 || pTrack->Times.empty() ) {
         return Vector3f( 0.0f, 0.0f, 0.0f );
     }
@@ -237,6 +237,9 @@ bool CinematicScene::parseScene( const uint8_t *pData, size_t size ) {
                     if ( raw == 0 && std::fabs( norm - 1.0f ) > 0.05f ) {
                         raw = kLookAtOrigin;
                     }
+                    // 0xffffffff with a parented Position (the in-car shots of C_B4 and C_A5): a far point to look at, x y z [DATA].
+                    const Track *pPosition = object.findTrack( kTrackPosition );
+                    track.bLookAtPoint = raw == 0xffffffffu && pPosition != nullptr && pPosition->bParented;
                     if ( ( raw >= 1 && raw <= 255 ) || raw == kLookAtOrigin ) {
                         std::vector<float> xyz;
                         for ( size_t k = 0; k < track.Times.size(); k++ ) {
@@ -561,7 +564,23 @@ bool Cinematic::getCamera( const std::vector<CinematicScene> &scenes, float time
     // Eden heading composes as q_camera * conj( q_origin ), like the house frame).
     outRotation = pCamera->sampleRotation( localTime ) * Conjugate( QuaternionFromRotationMatrix( scene.getOrigin() ) );
     const CinematicScene::Track *pRotation = pCamera->findTrack( CinematicScene::kTrackRotation );
-    if ( pRotation != nullptr && pRotation->LookAtActor > 0 && pRotation->NumComponents == 3 && !pRotation->Values.empty() ) {
+    // A camera mounted in the scene's car: position and look-at point in the car's frame. The parent key is 0 in both scenes that
+    // have one, and only CIN_CAR fits it (the camera lands on the dashboard / at the side window) [INF].
+    const CinematicScene::Object *pMount = pRotation != nullptr && pRotation->bLookAtPoint ? scene.findObject( "CIN_CAR" ) : nullptr;
+    if ( pMount != nullptr ) {
+        const Quaternionf car = Conjugate( pMount->sampleRotation( localTime ) );
+        const Vector3f carAt = pMount->samplePosition( localTime );
+        outPosition = scene.getOrigin().transformPoint( carAt + car.rotate( pCamera->samplePosition( localTime ) ) );
+        const Vector3f target =
+            scene.getOrigin().transformPoint( carAt + car.rotate( pCamera->sampleVector( CinematicScene::kTrackRotation, localTime ) ) );
+        const Vector3f d = target - outPosition;
+        const float yaw = std::atan2( d.x, d.z );
+        const float pitch = std::atan2( d.y, std::sqrt( d.x * d.x + d.z * d.z ) );
+        // conj( Ry( yaw ) * Rx( -pitch ) ), already in the scene file's outer frame.
+        outRotation = Quaternionf( std::sin( pitch * 0.5f ), 0.0f, 0.0f, std::cos( pitch * 0.5f ) ) *
+                      Quaternionf( 0.0f, std::sin( -yaw * 0.5f ), 0.0f, std::cos( -yaw * 0.5f ) );
+    }
+    if ( pMount == nullptr && pRotation != nullptr && pRotation->LookAtActor > 0 && pRotation->NumComponents == 3 && !pRotation->Values.empty() ) {
         uint32_t actorIndex = 0;
         for ( const CinematicScene::Object &object : scene.getObjects() ) {
             const bool bOrigin = pRotation->LookAtActor == kLookAtOrigin;

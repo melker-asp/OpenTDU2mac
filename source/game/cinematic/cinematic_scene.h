@@ -39,6 +39,7 @@ public:
         uint32_t Parent = 0;       // Position track with a leading dword: the actor the keys are relative to [INF]
         uint32_t LookAtActor = 0;  // Heading track of a look-at camera: the 1-based actor it looks at (Values = x y z offset)
         bool bParented = false;
+        bool bLookAtPoint = false; // Rotation keys = a point to look at, in the frame of the car the Position is parented to
     };
 
     // Actor property track (id 0xd3593709): { u16 0; u16 1; u32 Size; u32 Id;
@@ -68,7 +69,8 @@ public:
         inline bool isCamera() const { return ClassHash == kClassCamera; }
         const Track *findTrack( uint32_t id ) const;
         const Property *findProperty( const char *pName ) const;
-        Vector3f samplePosition( float time ) const;
+        Vector3f samplePosition( float time ) const { return sampleVector( kTrackPosition, time ); }
+        Vector3f sampleVector( uint32_t trackId, float time ) const; // a track of three components
         Quaternionf sampleRotation( float time ) const;
         float sampleFloat( uint32_t trackId, float time, float defaultValue ) const;
     };

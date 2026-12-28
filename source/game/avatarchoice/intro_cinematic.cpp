@@ -2233,9 +2233,34 @@ void IntroCinematic::drawSets( EdenRenderer &renderer, EdenSceneView::ePass pass
     // recorded (the main camera, each shadow slice, the ocean mirror, the
     // projector). Before this each of the 31 PNJs was submitted to every
     // pass; -noobjcull (or -nopnj) is the A/B.
+    // The sphere follows the posed body: some clips carry it metres from the
+    // actor's place (the Wilder brothers of C_B4), which culled them.
+    auto bodyCentre = []( const Pnj &pnj ) {
+        const int32_t spine = pnj.Avatar->getSkeleton().findBone( EdenNameHash4( "Spine" ) );
+        if ( spine < 0 || static_cast<size_t>( spine ) >= pnj.WorldBones.size() ) {
+            return pnj.World.getTranslation() + Vector3f( 0.0f, 1.0f, 0.0f );
+        }
+        return pnj.World.transformPoint( pnj.WorldBones[spine].getTranslation() );
+    };
+    if ( CmdLine::HasArg( "-logpnjat" ) ) {
+        static int32_t logCount = 0;
+        if ( ( logCount++ % 240 ) == 0 ) {
+            for ( const Pnj &pnj : pnjs ) {
+                const Vector3f at = sceneOrigin.inverse().transformPoint( pnj.World.getTranslation() );
+                const Vector3f body = sceneOrigin.inverse().transformPoint( bodyCentre( pnj ) );
+                // Ground heights at the character's feet, from just above it and from far above (a scene under the terrain).
+                const Vector3f feet = pnj.World.getTranslation();
+                float nearGround = NAN, topGround = NAN;
+                getSurfaceHeight( feet.x, feet.z, feet.y + 0.5f, nearGround );
+                getSurfaceHeight( feet.x, feet.z, feet.y + 30.0f, topGround );
+                OTDU_LOG_INFO( "IntroCinematic: '%s' visible %d actor (%.2f, %.2f, %.2f) body (%.2f, %.2f, %.2f) ground %+.2f top %+.2f\n",
+                               pnj.Name.c_str(), pnj.bVisible ? 1 : 0, at.x, at.y, at.z, body.x, body.y, body.z, nearGround - feet.y,
+                               topGround - feet.y );
+            }
+        }
+    }
     for ( const Pnj &pnj : pnjs ) {
-        if ( pnj.bVisible &&
-             renderer.isSphereVisible( pnj.World.getTranslation() + Vector3f( 0.0f, 1.0f, 0.0f ), 1.4f ) ) {
+        if ( pnj.bVisible && renderer.isSphereVisible( bodyCentre( pnj ), 1.4f ) ) {
             pnj.Avatar->draw( renderer, pnj.World, pnj.Skin, &pnj.Lighting );
         }
     }
@@ -2251,7 +2276,7 @@ void IntroCinematic::drawSets( EdenRenderer &renderer, EdenSceneView::ePass pass
         }
     }
     if ( player.Avatar && player.bVisible && ( !bPlayerMirrorOnly || bMirrorPass || bTattooView ) &&
-         ( bTattooView || renderer.isSphereVisible( player.World.getTranslation() + Vector3f( 0.0f, 1.0f, 0.0f ), 1.4f ) ) ) {
+         ( bTattooView || renderer.isSphereVisible( bodyCentre( player ), 1.4f ) ) ) {
         // Seated under the game camera (cockpit view, camera mode 23): the
         // head and what is worn on it are not drawn (the eye is inside the
         // head; the original seated view shows no head / hair) [INF: the
@@ -2266,7 +2291,7 @@ void IntroCinematic::drawSets( EdenRenderer &renderer, EdenSceneView::ePass pass
         car.draw( renderer, carWorld, view.getWeather(), bCarEnvironment );
     }
     Matrix4x4f rivalWorld;
-    if ( rivalCar.isLoaded() && computeRivalCarWorld( rivalWorld ) &&
+    if ( rivalCar.isLoaded() && computeActorCarWorld( rivalCar, rivalActorName, rivalWorld ) &&
          renderer.isSphereVisible( rivalWorld.getTranslation() + carSphereOffset, 3.5f ) ) {
         rivalCar.draw( renderer, rivalWorld, view.getWeather(), bRivalEnvironment );
     }
@@ -2694,6 +2719,9 @@ void IntroCinematic::setShowCarVisible( size_t index, bool bVisible ) {
 bool IntroCinematic::getShowCarWorld( size_t index, Matrix4x4f &outWorld ) const {
     if ( index >= showCars.size() ) {
         return false;
+    }
+    if ( !showCars[index].Actor.empty() ) {
+        return computeActorCarWorld( *showCars[index].Car, showCars[index].Actor, outWorld );
     }
     auto it = entityPlacements.find( showCars[index].RestEntity );
     if ( it == entityPlacements.end() ) {
@@ -3137,18 +3165,38 @@ bool IntroCinematic::loadRivalCar( const CinematicCar::Desc &desc, const std::st
     return rivalCar.load( desc );
 }
 
-bool IntroCinematic::computeRivalCarWorld( Matrix4x4f &outWorld ) const {
-    if ( rivalActorName.empty() ) {
+std::vector<std::string> IntroCinematic::getCinCarNames() const {
+    std::vector<std::string> names;
+    for ( const auto &entry : cinCarIds ) {
+        names.push_back( entry.first );
+    }
+    std::sort( names.begin(), names.end() );
+    return names;
+}
+
+bool IntroCinematic::addActorCar( const CinematicCar::Desc &desc, const std::string &actor ) {
+    ShowCar showCar;
+    showCar.Car = std::make_unique<CinematicCar>();
+    if ( !showCar.Car->load( desc ) ) {
+        return false;
+    }
+    showCar.Actor = actor;
+    showCars.push_back( std::move( showCar ) );
+    return true;
+}
+
+bool IntroCinematic::computeActorCarWorld( const CinematicCar &actorCar, const std::string &actor, Matrix4x4f &outWorld ) const {
+    if ( actor.empty() ) {
         return false;
     }
     for ( const Playing *pPlaying : playingOrder() ) {
         const CinematicScene *pScene = nullptr;
         float sceneTime = 0.0f;
-        const CinematicScene::Object *pObject = findActor( *pPlaying, 0, rivalActorName.c_str(), pScene, sceneTime );
+        const CinematicScene::Object *pObject = findActor( *pPlaying, 0, actor.c_str(), pScene, sceneTime );
         if ( pObject != nullptr && pObject->findTrack( CinematicScene::kTrackPosition ) ) {
             const Vector3f position = pScene->getOrigin().transformPoint( pObject->samplePosition( sceneTime ) );
             const Quaternionf rotation = pObject->sampleRotation( sceneTime ) * Conjugate( pScene->getOriginRotation() );
-            outWorld = sceneOrigin * fitOnSceneFloor( rivalCar, position, rotation );
+            outWorld = sceneOrigin * fitOnSceneFloor( actorCar, position, rotation );
             return true;
         }
     }
@@ -4799,6 +4847,50 @@ void IntroCinematic::updateProps() {
     }
 }
 
+bool IntroCinematic::computePnjSeat( Pnj &pnj, const CinematicScene &scene, const CinematicScene::Object &object, float sceneTime,
+                                     Matrix4x4f &outWorld ) {
+    // avm3 / avm4:<car>: in the driver seat, the clip played there (Stuart at the wheel in C_A1, Tess driving off in C_A5); avm1 on
+    // foot, avm2 on its own tracks, which already place it in the car (Chris in C_B4, Tess before) [DATA; the handler is ENC].
+    const CinematicScene::Track *pMessages = object.findTrack( CinematicScene::kTrackMessage );
+    if ( pMessages == nullptr || pMessages->NumComponents < 1 ) {
+        return false;
+    }
+    std::string carName;
+    for ( size_t k = 0; k < pMessages->Times.size() && pMessages->Times[k] <= sceneTime; k++ ) {
+        uint32_t ref = 0;
+        memcpy( &ref, &pMessages->Values[k * pMessages->NumComponents], sizeof( ref ) );
+        if ( ref < scene.getReferences().size() && scene.getReferences()[ref].Name.compare( 0, 3, "avm" ) == 0 ) {
+            const std::string &message = scene.getReferences()[ref].Name;
+            carName = message.compare( 0, 5, "avm3:" ) == 0 || message.compare( 0, 5, "avm4:" ) == 0 ? message.substr( 5 ) : "";
+        }
+    }
+    if ( carName.empty() ) {
+        return false;
+    }
+    const CinematicCar *pCar = nullptr;
+    Matrix4x4f carWorld, seat;
+    for ( size_t c = 0; c < showCars.size() && pCar == nullptr; c++ ) {
+        if ( showCars[c].Actor == carName && getShowCarWorld( c, carWorld ) ) {
+            pCar = showCars[c].Car.get();
+        }
+    }
+    if ( pCar == nullptr && carActorName == carName && getCarWorld( carWorld ) ) {
+        pCar = &car;
+    }
+    if ( pCar == nullptr || !pCar->getNodeModelTransform( "DVRSEAT_LR", seat ) ) {
+        return false;
+    }
+    if ( pnj.SeatCar != pCar->getIdCar() ) {
+        const DriverIKOffsets playerIK = driverIK; // the player's stay loaded
+        pnj.SeatCar = pCar->getIdCar();
+        loadDriverIKOffsets( pnj.SeatCar, pnj.Avatar->isWoman() );
+        pnj.SeatOffset = Vector3f( 0.0f, driverIK.SeatY, driverIK.SeatZ ) + driverIK.Node[0];
+        driverIK = playerIK;
+    }
+    outWorld = carWorld * Matrix4x4f::Translation( pnj.SeatOffset ) * seat;
+    return true;
+}
+
 void IntroCinematic::animatePnj( Pnj &pnj, const Playing &playing, const CinematicScene &scene,
                                  const CinematicScene::Object &object, float sceneTime ) {
     // .sce actor: Position / Heading (actor root) and the Animation track
@@ -4812,9 +4904,23 @@ void IntroCinematic::animatePnj( Pnj &pnj, const Playing &playing, const Cinemat
         locals[b] = skeleton.getBindLocal( b );
     }
     sampleAnimationTrack( skeleton, pnj.Avatar->isWoman(), playing, scene, object, sceneTime, locals );
+    // The skeleton's ROOT stays at the actor. Two avatar clips (stb_b5_*_npc, C_B4) carry a constant ROOT track flagged 0x10, the
+    // place they were exported from: applied, it put the Wilder brothers 19 m away; ignored, Chris sits in the car [DATA + INF].
+    locals[0] = skeleton.getBindLocal( 0 );
     // ActorWorld = S * R(q*) * T(pos) * Origin.
     pnj.World = sceneOrigin * scene.getOrigin() * Matrix4x4f::Translation( object.samplePosition( sceneTime ) ) *
                 EdenRotationFromQuaternion( object.sampleRotation( sceneTime ) );
+    Matrix4x4f seatWorld;
+    if ( computePnjSeat( pnj, scene, object, sceneTime, seatWorld ) ) {
+        pnj.World = seatWorld;
+    } else if ( setup.bGroundPnjs ) {
+        // Further off is authored: Tess waits under the ground after her last shot in the cup scenes [DATA].
+        const Vector3f feet = pnj.World.getTranslation();
+        float ground = 0.0f;
+        if ( getSurfaceHeight( feet.x, feet.z, feet.y + 0.6f, ground ) && std::fabs( ground - feet.y ) < 0.6f ) {
+            pnj.World = Matrix4x4f::Translation( Vector3f( 0.0f, ground - feet.y, 0.0f ) ) * pnj.World;
+        }
+    }
     computeLookAt( pnj, scene, object, sceneTime, locals, pnj.World );
     applyFaceFx( pnj, scene, object, sceneTime, locals );
     skeleton.computeSkinMatrices( locals, pnj.WorldBones, pnj.Skin );
