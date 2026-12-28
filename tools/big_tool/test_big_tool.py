@@ -81,6 +81,15 @@ def make_bank(size, stated=None):
     return head + bytes((i * 7) & 0xFF for i in range(size - len(head)))
 
 
+def table_bank(size):
+    """A bank with one file of 'size' bytes and the table that says where it is."""
+    table_at, data_at = 0x48, 0x48 + 8 + 2 * 0x14
+    header = b"KNAB" + struct.pack("<IIhh11iI", 0, 0, 0, 0, data_at + size, data_at + size, 4, 4, 1, 0, table_at,
+                                   0, 0, 0, 0, data_at)
+    table = struct.pack("<10i", data_at, size, 0, 0, 4, 0, 0, 0, 0, 0)
+    return struct.pack("<II", 0x40, 0) + header + struct.pack("<II", len(table), 0) + table + b"d" * size
+
+
 class BigToolTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -367,13 +376,13 @@ class BigToolTest(unittest.TestCase):
 
     def test_find_order(self):
         """Mod folder, then the packages in their order, loose file, archive."""
-        path = "euro/bnk/vehicles/car.bnk"
+        path = "euro/bnk/vehicles/car.bin"
         game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}})
         mods = self.dir / "mods"
         mods.mkdir()
 
         def size():
-            result = self.run_tool("find", game, "Euro\\Bnk\\Vehicles/CAR.bnk", "-mods", mods)
+            result = self.run_tool("find", game, "Euro\\Bnk\\Vehicles/CAR.bin", "-mods", mods)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("1 read from the file cache", result.stdout)
             line = next(x for x in result.stdout.splitlines() if " bytes from " in x)
@@ -381,7 +390,7 @@ class BigToolTest(unittest.TestCase):
 
         self.assertEqual(size()[0], 11)
         self.assertIn("bigfile_EU_1:%016X" % path_hash(path), size()[1])
-        self.write_tree(game, {"Euro/Bnk/Vehicles/Car.bnk": b"l" * 22})
+        self.write_tree(game, {"Euro/Bnk/Vehicles/Car.bin": b"l" * 22})
         self.assertEqual(size()[0], 22)
         self.write_tree(mods / "packages", {"low/" + path: b"p" * 33, "high/" + path: b"q" * 44})
         self.assertEqual(size()[0], 22)  # not enabled
@@ -423,6 +432,98 @@ class BigToolTest(unittest.TestCase):
         result = self.run_tool("find", game, "euro/a.bin")
         self.assertEqual(result.returncode, 1)
         self.assertIn("euro/a.bin: not found", result.stdout)
+
+    def find_size(self, game, mods, path):
+        result = self.run_tool("find", game, path, "-mods", mods)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        line = next(x for x in result.stdout.splitlines() if " bytes from " in x)
+        return int(line.split(": ")[1].split()[0])
+
+    def test_find_mod_with_its_own_top_folder(self):
+        """'My mod/Euro/Bnk/...' as a zip gives it, in any case, loose or as a package."""
+        path = "euro/bnk/vehicules/high/car.bnk"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}})
+        for number, folder in enumerate(("My mod", "Best v1.2/Files", "packages/on", "packages/on/My mod")):
+            mods = self.dir / ("mods%d" % number)
+            self.write_tree(mods, {folder + "/EURO/Bnk/VEHICULES/High/Car.BNK": table_bank(200)})
+            if folder.startswith("packages"):
+                self.assertEqual(self.find_size(game, mods, path), 11)  # not enabled
+                (mods / "enabled.txt").write_bytes(b"\xEF\xBB\xBFon\r\n")
+            self.assertEqual(self.find_size(game, mods, path), len(table_bank(200)), folder)
+        # What the Finder adds to a zip, and folders too far down, are not mods.
+        mods = self.dir / "junk"
+        self.write_tree(mods, {"__MACOSX/My mod/" + path: table_bank(9), "a/b/c/d/" + path: table_bank(9)})
+        self.assertEqual(self.find_size(game, mods, path), 11)
+
+    def test_find_order_of_the_mods(self):
+        """The file laid out like the game, then the mods by name, then the packages."""
+        path = "euro/x.bin"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}})
+        mods = self.dir / "mods"
+        self.write_tree(mods, {"packages/p/" + path: b"p" * 12, "enabled.txt": b"p\n"})
+        self.assertEqual(self.find_size(game, mods, path), 12)
+        self.write_tree(mods, {"b/" + path: b"b" * 13})
+        self.assertEqual(self.find_size(game, mods, path), 13)
+        self.write_tree(mods, {"A/" + path: b"a" * 14})
+        self.assertEqual(self.find_size(game, mods, path), 14)
+        self.write_tree(mods, {path: b"a" * 15})
+        self.assertEqual(self.find_size(game, mods, path), 15)
+
+    def test_find_damaged_mod_bank(self):
+        """The next mod, or the game's own file, stands in for a bank that is no bank."""
+        path = "euro/bnk/car.bnk"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}})
+        good = table_bank(500)
+        console = good[:8] + b"BANK" + good[12:]
+        huge = bytearray(good)
+        struct.pack_into("<i", huge, 8 + 0x20, 0x7FFFFFFF)  # the number of files
+        negative = bytearray(good)
+        struct.pack_into("<i", negative, 0x50 + 4, -5)  # the size of the file in it
+        for number, data in enumerate((b"", b"x", b"not a bank" * 50, good[:-1], good[:0x50], good[:0x48], console,
+                                       bytes(huge), bytes(negative))):
+            mods = self.dir / ("mods%d" % number)
+            self.write_tree(mods, {path: data})
+            self.assertEqual(self.find_size(game, mods, path), 11, number)
+            self.write_tree(mods, {"packages/p/" + path: good, "enabled.txt": b"p"})
+            self.assertEqual(self.find_size(game, mods, path), len(good), number)
+        # Another kind of file is not judged by its name: an empty one may be meant.
+        mods = self.dir / "other"
+        self.write_tree(mods, {"euro/bnk/car.wav": b""})
+        self.assertEqual(self.find_size(game, mods, "euro/bnk/car.wav"), 0)
+
+    def test_find_says_what_is_not_used(self):
+        path = "euro/bnk/car.bnk"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}}, {"Physics.cpr": b"p"})
+        mods = self.dir / "mods"
+        self.write_tree(mods, {"car.bnk": b"x", "sub/mod.zip": b"x", "trainer.CT": b"x", "readme.txt": b"x",
+                               "Physics.cpr": b"mod", "a\\b.bnk": b"x", "packages/off/" + path: b"x",
+                               "Euro/Bnk/car.bnk": b"x", "Euro/Bnk/new.bnk": b"x"})
+        result = self.run_tool("find", game, path, "Physics.cpr", "-mods", mods)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("Physics.cpr: 3 bytes from", log)
+        unused = [x.split("Mod file '")[1].split("'")[0] for x in log.splitlines() if "is not used" in x]
+        self.assertEqual(sorted(Path(x).name for x in unused),
+                         sorted(["car.bnk", "car.bnk", "mod.zip", "trainer.CT", "a\\b.bnk"]), log)
+        self.assertIn("Mod package 'off' is not enabled", log)
+        self.assertIn("'euro/bnk/new.bnk' is new", log)
+        self.assertIn("1 file(s) replace one of the game's, 1 new", log)
+
+    def test_find_mod_archive(self):
+        """A bigfile pair in the mods folder: before the game, after the loose files of the mods."""
+        path = "euro/x.bin"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11, "euro/y.bin": b"a" * 12}}, {path: b"l" * 13})
+        mods = self.dir / "mods"
+        archive = mask(b"m" * 14)
+        self.write_tree(mods, {"My mod/patch.big": archive,
+                               "My mod/patch.map": make_map([(path_hash(path), 14, 0)])})
+        self.assertEqual(self.find_size(game, mods, path), 14)
+        self.assertEqual(self.find_size(game, mods, "euro/y.bin"), 12)
+        self.write_tree(mods, {"Other/" + path: b"o" * 15})
+        self.assertEqual(self.find_size(game, mods, path), 15)
+        (mods / "Other" / path).unlink()
+        (mods / "My mod/patch.map").write_bytes(b"not a map")
+        self.assertEqual(self.find_size(game, mods, path), 13)
 
     def test_find_writes_nothing(self):
         game = self.make_game({"bigfile_EU_1": {"euro/a.bin": b"1" * 5}})

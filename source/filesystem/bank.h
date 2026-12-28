@@ -112,6 +112,13 @@ public:
     static void parseDirectory( const uint8_t *pDirectory,
                                 const uint8_t *pDirectoryEnd,
                                 std::vector<std::string> &outPaths );
+    // Bytes per table record: some banks use the TDU1 layout (0x10 bytes). Told
+    // from the section size (NumEntries + 1 records).
+    static inline uint32_t getTableStride( uint32_t tableSize, uint32_t numEntries ) {
+        return numEntries > 0 && tableSize / ( static_cast<uint64_t>( numEntries ) + 1 ) == 0x10
+                   ? 0x10
+                   : sizeof( BankSection );
+    }
 
 private:
     std::string bankPath;

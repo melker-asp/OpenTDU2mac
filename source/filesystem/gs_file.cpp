@@ -2,6 +2,7 @@
 #include "gs_file.h"
 
 #include "big_archive.h"
+#include "mod_folder.h"
 #include "core/path_utf8.h"
 
 #include "system/cmd_line.h"
@@ -90,24 +91,25 @@ bool GSFile::findGameRoot() {
     return false;
 }
 
-// Mounts every .map / .big pair of the game root. The names are searched from the
+// Mounts every .map / .big pair of a folder (the game root, a mod). The names are searched from the
 // last to the first, so an update archive ("TDU2v*") would win over the base
 // ones ("bigfile_*") [INF]; the five retail Steam archives share no entry [DATA].
-void GSFile::mountArchives() {
+void GSFile::mountArchives( const std::filesystem::path &folder, std::vector<MountedArchive> &outArchives ) {
     if ( CmdLine::HasArg( "-nobigfiles" ) ) {
         return;
     }
     std::vector<std::filesystem::path> maps;
     std::error_code ec;
-    for ( const auto &entry : std::filesystem::directory_iterator( gameRoot, ec ) ) {
-        if ( ToLower( PathToUtf8( entry.path().extension() ) ) == ".map" ) {
+    for ( const auto &entry : std::filesystem::directory_iterator( folder, ec ) ) {
+        if ( ToLower( PathToUtf8( entry.path().extension() ) ) == ".map" &&
+             PathToUtf8( entry.path().filename() )[0] != '.' ) {
             maps.push_back( entry.path() );
         }
     }
     std::sort( maps.begin(), maps.end(), []( const auto &a, const auto &b ) {
         return ToLower( PathToUtf8( a.filename() ) ) > ToLower( PathToUtf8( b.filename() ) );
     } );
-    size_t numEntries = 0;
+    size_t numEntries = 0, numMounted = 0;
     for ( const std::filesystem::path &map : maps ) {
         MountedArchive mounted;
         mounted.Name = PathToUtf8( map.stem() );
@@ -118,10 +120,12 @@ void GSFile::mountArchives() {
             continue;
         }
         numEntries += mounted.pArchive->getEntries().size();
-        archives.push_back( std::move( mounted ) );
+        outArchives.push_back( std::move( mounted ) );
+        numMounted++;
     }
-    if ( !archives.empty() ) {
-        OTDU_LOG_INFO( "Bigfiles: %zu archives, %zu files\n", archives.size(), numEntries );
+    if ( numMounted > 0 ) {
+        OTDU_LOG_INFO( "Bigfiles: %zu archives, %zu files in '%s'\n", numMounted, numEntries,
+                       PathToUtf8( folder ).c_str() );
     }
 }
 
@@ -135,7 +139,7 @@ bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
         return false;
     }
     OTDU_LOG_INFO( "Game root: '%s'\n", gameRoot.string().c_str() );
-    mountArchives();
+    mountArchives( gameRoot, archives );
 
     // -userdata <path> / OTDU2_USER_DIR: override the save and settings folder.
     // SDL_GetPrefPath() returns a single folder per user, shared by every copy
@@ -185,7 +189,11 @@ bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
             // Enabled mod packages ('<mods>/enabled.txt', written by the launcher's Mods page).
             std::ifstream enabledList( modsRoot / "enabled.txt" );
             std::string line;
+            addModLayers( modsRoot );
             while ( std::getline( enabledList, line ) ) {
+                if ( line.rfind( "\xEF\xBB\xBF", 0 ) == 0 ) {
+                    line.erase( 0, 3 ); // the UTF-8 mark some editors write
+                }
                 const size_t first = line.find_first_not_of( " \t\r\n" );
                 const size_t last = line.find_last_not_of( " \t\r\n" );
                 if ( first == std::string::npos || line[first] == '#' ) {
@@ -200,14 +208,92 @@ bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
                 const std::filesystem::path folder = modsRoot / "packages" / name;
                 if ( std::filesystem::is_directory( folder, ec ) ) {
                     modPackages.push_back( folder );
+                    addModLayers( folder );
                     OTDU_LOG_INFO( "Mod package enabled: '%s'\n", name.c_str() );
                 } else {
                     OTDU_LOG_WARN( "Mod package '%s' is enabled but its folder is missing\n", name.c_str() );
                 }
             }
+            logMods();
         }
     }
     return true;
+}
+
+void GSFile::addModLayers( const std::filesystem::path &folder ) {
+    for ( const std::filesystem::path &root : FindModRoots( folder ) ) {
+        modLayers.push_back( root );
+        mountArchives( root, modArchives );
+        if ( root != folder ) {
+            OTDU_LOG_INFO( "Mod folder with its own game folders: '%s'\n",
+                           PathToUtf8( root.lexically_relative( modsRoot ) ).c_str() );
+        }
+    }
+}
+
+void GSFile::logMods() {
+    std::error_code ec;
+    for ( const auto &entry : std::filesystem::directory_iterator( modsRoot / "packages", ec ) ) {
+        if ( entry.is_directory( ec ) && !isModEnabled( PathToUtf8( entry.path().filename() ).c_str() ) ) {
+            OTDU_LOG_INFO( "Mod package '%s' is not enabled (enabled.txt does not name it)\n",
+                           PathToUtf8( entry.path().filename() ).c_str() );
+        }
+    }
+    // The Euro folders: which files replace one of the game's.
+    for ( const std::filesystem::path &layer : modLayers ) {
+        const auto euro = resolveCaseInsensitive( layer, "euro" );
+        if ( !euro.has_value() ) {
+            continue;
+        }
+        size_t numReplaced = 0, numNew = 0;
+        auto it = std::filesystem::recursive_directory_iterator( *euro, ec );
+        for ( ; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment( ec ) ) {
+            if ( !it->is_regular_file( ec ) || PathToUtf8( it->path().filename() )[0] == '.' ) {
+                continue;
+            }
+            const std::string gamePath =
+                ToLower( "euro/" + it->path().lexically_relative( *euro ).generic_u8string() );
+            const uint64_t hash = BigPathHash( gamePath );
+            const bool bInGame =
+                std::any_of( archives.begin(), archives.end(),
+                             [&]( const MountedArchive &mounted ) {
+                                 return mounted.pArchive->findHash( hash ) != nullptr;
+                             } ) ||
+                resolveCaseInsensitive( gameRoot, gamePath ).has_value();
+            numReplaced += bInGame ? 1 : 0;
+            numNew += bInGame ? 0 : 1;
+            constexpr size_t kMaxNamed = 10;
+            if ( !bInGame && numNew <= kMaxNamed ) {
+                OTDU_LOG_INFO( "Mod file '%s' is new: the game has no file of that name\n", gamePath.c_str() );
+            }
+        }
+        OTDU_LOG_INFO( "Mods in '%s': %zu file(s) replace one of the game's, %zu new\n", PathToUtf8( layer ).c_str(),
+                       numReplaced, numNew );
+    }
+    // Files beside them that cannot work where they are.
+    std::vector<std::filesystem::path> folders = modPackages;
+    folders.insert( folders.begin(), modsRoot );
+    for ( const std::filesystem::path &folder : folders ) {
+        auto it = std::filesystem::recursive_directory_iterator( folder, ec );
+        for ( ; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment( ec ) ) {
+            const std::string name = ToLower( PathToUtf8( it->path().filename() ) );
+            if ( it->is_directory( ec ) ) {
+                if ( name == "euro" || name == "__macosx" || ( folder == modsRoot && name == "packages" ) ) {
+                    it.disable_recursion_pending();
+                }
+                continue;
+            }
+            // "Physics.cpr" and the like do lie beside the Euro folder.
+            const bool bGameFile =
+                std::find( modLayers.begin(), modLayers.end(), it->path().parent_path() ) != modLayers.end() &&
+                resolveCaseInsensitive( gameRoot, name ).has_value();
+            const std::string problem = FindStrayFileProblem( it->path() );
+            if ( !problem.empty() && !bGameFile ) {
+                OTDU_LOG_WARN( "Mod file '%s' is not used: %s\n",
+                               PathToUtf8( it->path().lexically_relative( modsRoot ) ).c_str(), problem.c_str() );
+            }
+        }
+    }
 }
 
 bool GSFile::isModEnabled( const char *pId ) const {
@@ -269,6 +355,11 @@ GSFile::resolveCaseInsensitive( const std::filesystem::path &base,
 }
 
 std::optional<std::filesystem::path> GSFile::resolvePath( const char *pPath ) {
+    auto resolved = resolveLoose( pPath );
+    return resolved.has_value() ? std::optional( std::move( resolved->Path ) ) : std::nullopt;
+}
+
+std::optional<GSFile::ResolvedPath> GSFile::resolveLoose( const char *pPath ) {
     if ( pPath == nullptr || *pPath == '\0' ) {
         return std::nullopt;
     }
@@ -276,7 +367,7 @@ std::optional<std::filesystem::path> GSFile::resolvePath( const char *pPath ) {
     std::filesystem::path asIs( pPath );
     std::error_code ec;
     if ( asIs.is_absolute() && std::filesystem::exists( asIs, ec ) ) {
-        return asIs;
+        return ResolvedPath{ asIs, false };
     }
 
     std::string normalized = NormalizeGamePath( pPath );
@@ -293,31 +384,51 @@ std::optional<std::filesystem::path> GSFile::resolvePath( const char *pPath ) {
     // folder replaces the game file. The result is cached like any other
     // resolution, so files added to the mods folder after a path was already
     // resolved (or looked up and missed) are only seen after a restart.
-    if ( !modsRoot.empty() ) {
-        // Layers: the loose mods folder, then the enabled packages in order.
-        std::vector<std::filesystem::path> layers;
-        layers.push_back( modsRoot );
-        layers.insert( layers.end(), modPackages.begin(), modPackages.end() );
-        for ( const std::filesystem::path &layer : layers ) {
-            auto modded = resolveCaseInsensitive( layer, normalized );
-            if ( modded.has_value() ) {
-                {
-                    std::lock_guard<std::mutex> lock( cacheMutex );
-                    resolvedPathCache[key] = *modded;
-                }
-                OTDU_LOG_INFO( "Mod overlay: '%s' -> '%s'\n", normalized.c_str(),
-                               modded->string().c_str() );
-                return modded;
+    for ( const std::filesystem::path &layer : modLayers ) {
+        auto modded = resolveCaseInsensitive( layer, normalized );
+        if ( !modded.has_value() ) {
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock( cacheMutex );
+            if ( badModFiles.count( ToLower( PathToUtf8( *modded ) ) ) != 0 ) {
+                continue;
             }
         }
+        const std::string problem = FindModFileProblem( *modded );
+        std::lock_guard<std::mutex> lock( cacheMutex );
+        if ( !problem.empty() ) {
+            if ( badModFiles.insert( ToLower( PathToUtf8( *modded ) ) ).second ) {
+                OTDU_LOG_WARN( "Mod file '%s' is not used: %s\n", PathToUtf8( *modded ).c_str(), problem.c_str() );
+            }
+            continue;
+        }
+        const ResolvedPath resolved = { *modded, true };
+        if ( resolvedPathCache.emplace( key, resolved ).second ) {
+            OTDU_LOG_INFO( "Mod overlay: '%s' -> '%s'\n", normalized.c_str(), PathToUtf8( *modded ).c_str() );
+        }
+        return resolved;
     }
 
     auto resolved = resolveCaseInsensitive( gameRoot, normalized );
-    if ( resolved.has_value() ) {
-        std::lock_guard<std::mutex> lock( cacheMutex );
-        resolvedPathCache[key] = *resolved;
+    if ( !resolved.has_value() ) {
+        return std::nullopt;
     }
-    return resolved;
+    std::lock_guard<std::mutex> lock( cacheMutex );
+    return resolvedPathCache[key] = ResolvedPath{ *resolved, false };
+}
+
+bool GSFile::rejectModFile( const char *pPath, const char *pReason ) {
+    const auto resolved = resolveLoose( pPath );
+    if ( !resolved.has_value() || !resolved->bMod ) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock( cacheMutex );
+    if ( badModFiles.insert( ToLower( PathToUtf8( resolved->Path ) ) ).second ) {
+        OTDU_LOG_WARN( "Mod file '%s' is not used: %s\n", PathToUtf8( resolved->Path ).c_str(), pReason );
+    }
+    resolvedPathCache.erase( ToLower( NormalizeGamePath( pPath ) ) );
+    return true;
 }
 
 namespace {
@@ -335,27 +446,34 @@ bool ReadWholeFile( const std::filesystem::path &path, std::vector<uint8_t> &out
 
 bool GSFile::locate( const char *pPath, FileSource &outSource ) {
     outSource = FileSource();
-    if ( auto resolved = resolvePath( pPath ) ) {
-        outSource.Key = ToLower( resolved->string() );
-        outSource.FileName = ToLower( resolved->filename().string() );
-        outSource.Path = std::move( *resolved );
-        return true;
-    }
-    if ( archives.empty() || pPath == nullptr || *pPath == '\0' ) {
+    if ( pPath == nullptr || *pPath == '\0' ) {
         return false;
     }
     const std::string normalized = ToLower( NormalizeGamePath( pPath ) );
-    const uint64_t hash = BigPathHash( normalized );
-    for ( const MountedArchive &mounted : archives ) {
-        if ( const BigEntry *pEntry = mounted.pArchive->findHash( hash ) ) {
-            outSource.pMounted = &mounted;
-            outSource.pEntry = pEntry;
-            outSource.Key = "bigfile:" + normalized;
-            outSource.FileName = normalized.substr( normalized.rfind( '/' ) + 1 );
-            return true;
+    const auto locateIn = [&]( const std::vector<MountedArchive> &mountedArchives ) {
+        const uint64_t hash = mountedArchives.empty() ? 0 : BigPathHash( normalized );
+        for ( const MountedArchive &mounted : mountedArchives ) {
+            if ( const BigEntry *pEntry = mounted.pArchive->findHash( hash ) ) {
+                outSource.pMounted = &mounted;
+                outSource.pEntry = pEntry;
+                outSource.Key = "bigfile:" + normalized;
+                outSource.FileName = normalized.substr( normalized.rfind( '/' ) + 1 );
+                return true;
+            }
         }
+        return false;
+    };
+    auto resolved = resolveLoose( pPath );
+    if ( ( !resolved.has_value() || !resolved->bMod ) && locateIn( modArchives ) ) {
+        return true;
     }
-    return false;
+    if ( resolved.has_value() ) {
+        outSource.Key = ToLower( resolved->Path.string() );
+        outSource.FileName = ToLower( resolved->Path.filename().string() );
+        outSource.Path = std::move( resolved->Path );
+        return true;
+    }
+    return locateIn( archives );
 }
 
 bool GSFile::readSource( const FileSource &source, std::vector<uint8_t> &outBuffer ) {
@@ -611,29 +729,26 @@ std::vector<std::filesystem::path> GSFile::listFolder( const char *pPath,
 
     // Overlay entries with the same name replace (not duplicate) the game ones,
     // so the overlay is listed first and the game folder adds the rest.
-    if ( !modsRoot.empty() ) {
-        std::vector<std::filesystem::path> layers;
-        layers.push_back( modsRoot );
-        layers.insert( layers.end(), modPackages.begin(), modPackages.end() );
-        for ( const std::filesystem::path &layer : layers ) {
-            auto moddedFolder = resolveCaseInsensitive( layer, normalized );
-            if ( !moddedFolder.has_value() ) {
+    for ( const std::filesystem::path &layer : modLayers ) {
+        auto moddedFolder = resolveCaseInsensitive( layer, normalized );
+        if ( !moddedFolder.has_value() ) {
+            continue;
+        }
+        for ( const auto &entry : std::filesystem::directory_iterator( *moddedFolder, ec ) ) {
+            // "._name": the Finder's own data beside a file on a foreign disk.
+            const std::string name = ToLower( PathToUtf8( entry.path().filename() ) );
+            if ( !entry.is_regular_file( ec ) || name[0] == '.' ) {
                 continue;
             }
-            for ( const auto &entry : std::filesystem::directory_iterator( *moddedFolder, ec ) ) {
-                if ( !entry.is_regular_file() ) {
-                    continue;
-                }
-                if ( !lowerExtension.empty() &&
-                     ToLower( entry.path().extension().string() ) != lowerExtension ) {
-                    continue;
-                }
-                // A higher layer's file of the same name wins.
-                if ( !seen.insert( ToLower( entry.path().filename().string() ) ).second ) {
-                    continue;
-                }
-                files.push_back( entry.path() );
+            if ( !lowerExtension.empty() &&
+                 ToLower( PathToUtf8( entry.path().extension() ) ) != lowerExtension ) {
+                continue;
             }
+            // A higher layer's file of the same name wins.
+            if ( !seen.insert( name ).second ) {
+                continue;
+            }
+            files.push_back( entry.path() );
         }
     }
 

@@ -123,6 +123,10 @@ public:
         return load( buffer.data(), buffer.size() );
     }
 
+    // False when a table of the root (or a text of its rows) lies past the end:
+    // a file that was cut off still loads, with zeros for what is missing.
+    bool isComplete() const;
+
     int32_t findType( const char *pName ) const;
 
     uint8_t readU8( uint32_t offset ) const;
@@ -132,7 +136,8 @@ public:
     const char *readString( uint32_t offset ) const;
     const uint8_t *getDataPointer( uint32_t offset ) const;
     inline uint32_t getDataSize() const {
-        return static_cast<uint32_t>( data.size() - dataStart );
+        // Without the zero that load() adds.
+        return data.empty() ? 0 : static_cast<uint32_t>( data.size() - 1 - dataStart );
     }
 
 private:
@@ -146,5 +151,6 @@ private:
     uint32_t readFileU32( uint32_t absoluteOffset ) const;
 };
 
-// Helper: decrypts (if needed) and loads a .cpr/.xmb file.
+// Helper: decrypts (if needed) and loads a .cpr/.xmb file. A mod's file that does
+// not load, or is cut off, is left out and the game's own is loaded.
 bool LoadXmbFromFile( const char *pPath, XmbDocument &outDocument );

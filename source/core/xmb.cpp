@@ -69,7 +69,9 @@ bool XmbDocument::load( const uint8_t *pBuffer, size_t size ) {
         return false;
     }
 
+    data.reserve( size + 1 );
     data.assign( pBuffer, pBuffer + size );
+    data.push_back( 0 ); // ends a text that the end of a damaged file cuts off
 
     // Header offsets are small, so the endianness can be guessed from the
     // string table offset.
@@ -171,6 +173,36 @@ bool XmbDocument::load( const uint8_t *pBuffer, size_t size ) {
     return true;
 }
 
+bool XmbDocument::isComplete() const {
+    if ( rootType >= types.size() || !types[rootType].bComposite ) {
+        return true;
+    }
+    const uint64_t available = getDataSize();
+    for ( const XmbType::Field &table : types[rootType].Fields ) {
+        if ( !table.bArray || table.TypeIndex >= types.size() ) {
+            continue;
+        }
+        const uint64_t count = readU32( table.Offset );
+        const uint64_t start = readU32( table.Offset + 4 );
+        const XmbType &row = types[table.TypeIndex];
+        if ( count > 0 && start + count * row.Size > available ) {
+            return false;
+        }
+        for ( const XmbType::Field &field : row.Fields ) {
+            if ( field.bArray || field.TypeIndex >= types.size() || types[field.TypeIndex].bComposite ||
+                 types[field.TypeIndex].Primitive != eXmbPrimitive::XP_String ) {
+                continue;
+            }
+            for ( uint64_t i = 0; i < count; i++ ) {
+                if ( readU32( static_cast<uint32_t>( start + i * row.Size + field.Offset ) ) >= available ) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 int32_t XmbDocument::findType( const char *pName ) const {
     for ( size_t i = 0; i < types.size(); i++ ) {
         if ( types[i].Name == pName && types[i].bComposite ) {
@@ -257,7 +289,9 @@ uint32_t XmbValue::getArraySize( const char *pFieldName ) const {
     if ( pField == nullptr || !pField->bArray ) {
         return 0;
     }
-    return pDoc->readU32( dataOffset + pField->Offset );
+    // Every element takes a byte at least: a larger count is a damaged file's.
+    const uint32_t count = pDoc->readU32( dataOffset + pField->Offset );
+    return count <= pDoc->getDataSize() ? count : 0;
 }
 
 XmbValue XmbValue::getArrayElement( const char *pFieldName,
@@ -273,6 +307,9 @@ XmbValue XmbValue::getArrayElement( const char *pFieldName,
     uint32_t count = pDoc->readU32( dataOffset + pField->Offset );
     uint32_t arrayOffset = pDoc->readU32( dataOffset + pField->Offset + 4 );
     if ( index >= count ) {
+        return XmbValue();
+    }
+    if ( pField->TypeIndex >= pDoc->getTypes().size() ) {
         return XmbValue();
     }
     uint32_t elementSize = pDoc->getType( pField->TypeIndex ).Size;
@@ -380,17 +417,22 @@ std::string XmbValue::asString( const char *pDefault ) const {
 
 bool LoadXmbFromFile( const char *pPath, XmbDocument &outDocument ) {
     std::vector<uint8_t> buffer;
-    if ( gpFile == nullptr || !gpFile->loadFile( pPath, buffer ) ) {
-        return false;
-    }
-
-    if ( buffer.size() >= 4 && memcmp( buffer.data(), "XMBF", 4 ) != 0 ) {
-        std::vector<uint8_t> decrypted;
-        if ( !DecryptCPR( buffer.data(), buffer.size(), decrypted ) ) {
+    for ( ;; ) {
+        if ( gpFile == nullptr || !gpFile->loadFile( pPath, buffer ) ) {
             return false;
         }
-        buffer.swap( decrypted );
+        bool bLoaded = true;
+        if ( buffer.size() >= 4 && memcmp( buffer.data(), "XMBF", 4 ) != 0 ) {
+            std::vector<uint8_t> decrypted;
+            bLoaded = DecryptCPR( buffer.data(), buffer.size(), decrypted );
+            buffer.swap( decrypted );
+        }
+        bLoaded = bLoaded && outDocument.load( buffer );
+        if ( bLoaded && outDocument.isComplete() ) {
+            return true;
+        }
+        if ( !gpFile->rejectModFile( pPath, bLoaded ? "it is cut off" : "it is empty or damaged" ) ) {
+            return bLoaded;
+        }
     }
-
-    return outDocument.load( buffer );
 }
