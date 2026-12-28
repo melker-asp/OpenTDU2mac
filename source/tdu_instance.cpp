@@ -919,9 +919,11 @@ void TestDriveGameInstance::mainLoop() {
 //           device=keyboard|pad|ps|xbox (the last-used device and pad
 //           family: the button prompts), window=<w>x<h> | fullscreen |
 //           windowed | minimize | restore (what the player does to the window),
+//           mousemove= / mousedown= / mouseup=<x>,<y> and
 //           click=<x>,<y> (a left click at a point of the window, through SDL's
 //           event queue like a real one), tap=<SDL scancode name> (the same for
-//           a key: unlike key= it goes through the key mapping)
+//           a key: unlike key= it goes through the key mapping), keydown= /
+//           keyup=<SDL scancode name> (the same, held)
 void TestDriveGameInstance::parseAutoplay( const char *pScript ) {
     std::string script( pScript );
     size_t start = 0;
@@ -1053,8 +1055,11 @@ void TestDriveGameInstance::runAutoplay() {
             }
             continue;
         }
-        if ( command.Command == "tap" ) {
+        if ( command.Command == "tap" || command.Command == "keydown" || command.Command == "keyup" ) {
             for ( const bool bDown : { true, false } ) {
+                if ( command.Command != "tap" && command.Command != ( bDown ? "keydown" : "keyup" ) ) {
+                    continue;
+                }
                 SDL_Event event = {};
                 event.type = bDown ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
                 event.key.windowID = SDL_GetWindowID( pWindow );
@@ -1062,9 +1067,13 @@ void TestDriveGameInstance::runAutoplay() {
                 event.key.down = bDown;
                 SDL_PushEvent( &event );
             }
+            if ( command.Command != "tap" ) {
+                pInput->setInjectedKeyHold( SDL_GetScancodeFromName( command.Argument.c_str() ), command.Command == "keydown" );
+            }
             continue;
         }
-        if ( command.Command == "click" ) {
+        if ( command.Command == "click" || command.Command == "mousemove" || command.Command == "mousedown" ||
+             command.Command == "mouseup" ) {
             float x = 0.0f, y = 0.0f;
             sscanf( command.Argument.c_str(), "%f,%f", &x, &y );
             SDL_Event event = {};
@@ -1074,6 +1083,9 @@ void TestDriveGameInstance::runAutoplay() {
             event.motion.y = y;
             SDL_PushEvent( &event );
             for ( const bool bDown : { true, false } ) {
+                if ( command.Command != "click" && command.Command != ( bDown ? "mousedown" : "mouseup" ) ) {
+                    continue;
+                }
                 event = {};
                 event.type = bDown ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
                 event.button.windowID = SDL_GetWindowID( pWindow );
