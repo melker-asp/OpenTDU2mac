@@ -177,6 +177,11 @@ bool GSAudio::initialize() {
                        outputChannels, deviceFormat.channels, deviceFormat.channels );
     }
     lastTickNs = SDL_GetTicksNS();
+    bLogLevel = CmdLine::HasArg( "-logaudio" );
+    // -mute: everything runs and the mix is measured, only the speakers are silent.
+    if ( CmdLine::HasArg( "-mute" ) ) {
+        SDL_SetAudioStreamGain( pDeviceStream, 0.0f );
+    }
     SDL_ResumeAudioStreamDevice( pDeviceStream );
     OTDU_LOG_INFO( "Audio: '%s' %d Hz, %d channels, %s (mixer)\n", SDL_GetCurrentAudioDriver(), outputRate,
                    outputChannels, getSpeakerLayoutName() );
@@ -671,6 +676,29 @@ void GSAudio::update( float deltaTime ) {
     for ( Voice &voice : voices ) {
         computeVoice( voice );
     }
+    if ( bLogLevel ) {
+        levelTimer += deltaTime;
+        if ( levelTimer >= 1.0f ) {
+            levelTimer = 0.0f;
+            // How many voices each .bfx client plays: which kinds of sound are heard.
+            std::map<std::string, int32_t> clients;
+            for ( const Voice &voice : voices ) {
+                const char *pClient = voice.Params.Client >= 0 ? AudioSetup::GetBfxClientName( voice.Params.Client )
+                                                               : "stereo";
+                clients[pClient != nullptr ? pClient : "?"]++;
+            }
+            std::string list;
+            for ( const auto &client : clients ) {
+                list += " " + client.first + ":" + std::to_string( client.second );
+            }
+            const double rms = levelSamples > 0 ? std::sqrt( levelSquares / static_cast<double>( levelSamples ) ) : 0.0;
+            OTDU_LOG_INFO( "Audio level: peak %.3f, rms %.3f, %llu samples,%s\n", levelPeak, rms,
+                           static_cast<unsigned long long>( levelSamples ), list.empty() ? " no voice" : list.c_str() );
+            levelPeak = 0.0f;
+            levelSquares = 0.0;
+            levelSamples = 0;
+        }
+    }
     if ( bLogVoices ) {
         logTimer += deltaTime;
         if ( logTimer >= 1.0f ) {
@@ -825,6 +853,13 @@ void SDLCALL GSAudio::DeviceCallback( void *pUserData, SDL_AudioStream *pStream,
         std::lock_guard<std::mutex> lock( pAudio->mutex );
         pAudio->mixBuffer.resize( static_cast<size_t>( numFrames ) * pAudio->outputChannels );
         pAudio->mixLocked( pAudio->mixBuffer.data(), numFrames );
+        if ( pAudio->bLogLevel ) {
+            for ( const float sample : pAudio->mixBuffer ) {
+                pAudio->levelPeak = Max( pAudio->levelPeak, std::fabs( sample ) );
+                pAudio->levelSquares += static_cast<double>( sample ) * sample;
+            }
+            pAudio->levelSamples += pAudio->mixBuffer.size();
+        }
     }
     SDL_PutAudioStreamData( pStream, pAudio->mixBuffer.data(), numFrames * frameSize );
 }

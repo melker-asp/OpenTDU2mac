@@ -202,6 +202,12 @@ private:
     bool bSpatialEnabled = true;
     bool bLogVoices = false;
     float logTimer = 0.0f;
+    // -logaudio: the level of the finished mix, one log line per second.
+    bool bLogLevel = false;
+    float levelTimer = 0.0f;
+    float levelPeak = 0.0f;       // audio thread, under the mutex
+    double levelSquares = 0.0;
+    uint64_t levelSamples = 0;
     uint64_t lastTickNs = 0;
 
     mutable std::mutex mutex;
