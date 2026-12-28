@@ -30,7 +30,7 @@ constexpr VkDeviceSize kTransientBufferSize = 512ull * 1024ull * 1024ull; // Z p
 // were half of all the "video memory" of the game, so it starts small there and grows after a frame that came close
 // (growTransientBuffer), up to kTransientBufferSize.
 #if defined( __APPLE__ )
-constexpr int32_t kTransientStartMB = 128;
+constexpr int32_t kTransientStartMB = 192; // an Ibiza town at noon takes 130-140 MB
 #else
 constexpr int32_t kTransientStartMB = 512;
 #endif
@@ -984,8 +984,8 @@ void RenderDevice::growTransientBuffer( FrameData &frame ) {
     const VkDeviceSize wanted = frame.TransientOffset + frame.TransientMissing;
     transientPeak = Max( transientPeak, wanted );
     VkDeviceSize size = frame.TransientBuffer.Size;
-    while ( transientPeak > size / 4 * 3 && size < kTransientBufferSize ) {
-        size = Min( size * 2, kTransientBufferSize );
+    while ( transientPeak > size / 8 * 7 && size < kTransientBufferSize ) {
+        size = Min( size / 2 * 3, kTransientBufferSize );
     }
     if ( size == frame.TransientBuffer.Size ) {
         return;
