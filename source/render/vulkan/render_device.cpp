@@ -1899,7 +1899,16 @@ void RenderDevice::recordPassBarrier( VkCommandBuffer commandBuffer ) {
     // are not honoured by MoltenVK: on an M3 the scene pass read the shadow
     // buffer before it was written (ground missing in ~1 frame in 3).
     static const bool bNoBarrier = CmdLine::HasArg( "-nopassbarrier" );
+#if defined( __APPLE__ )
+    // The vertex stage does not wait: no vertex shader reads a rendered image
+    // (the built-in ones have no sampler, the game's get the default texture),
+    // and a tile based GPU can then run the vertices of this pass while the
+    // pixels of the one before are shaded. Hawaii city, M2: 35.5 -> 31.0 ms.
+    // -vertexbarrier brings the wait back.
+    static const bool bVertexBarrier = CmdLine::HasArg( "-vertexbarrier" );
+#else
     static const bool bVertexBarrier = !CmdLine::HasArg( "-novertexbarrier" );
+#endif
     VkMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
