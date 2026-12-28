@@ -4590,7 +4590,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                     // the player's final championship rank 1st / 2nd / 3rd -> medal 3 / 2 / 1, and medal n pays the
                     // events from BRONZE up (bronze; +silver; +gold), each once.
                     const char *pClass = VehicleClassName( pChampionship->VehicleCategory[0] );
-                    if ( pClass != nullptr && pClass[0] != '\0' && ChampionshipFamily( *pChampionship ) != "cup" ) {
+                    if ( pClass != nullptr && pClass[0] != '\0' && !IsCup( *pChampionship ) ) {
                         const int32_t rank = GetChampionshipPlace( *pChampionship );
                         OTDU_LOG_INFO( "FREERIDE: championship '%s' rank %d\n", pChampionship->Name.c_str(), rank );
                         const std::string suffix = std::string( pClass ) + ( pChampionship->Order == 2 ? "H" : "" );
@@ -4600,7 +4600,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                             AwardSkillEvent( ( std::string( "RACING_CHAMP_" ) + kMedals[m] + "_" + suffix ).c_str() );
                         }
                     }
-                    if ( ChampionshipFamily( *pChampionship ) == "cup" ) {
+                    if ( IsCup( *pChampionship ) ) { // Hawaii's second one too: its family is "cup_h"
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
                     }
