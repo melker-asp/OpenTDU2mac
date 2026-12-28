@@ -438,6 +438,7 @@ private:
     std::function<void( const std::string & )> bankCommandCallback_;
     void updateFrim();
     int32_t zoneIndex = 0;
+    std::string zoneIsland; // the island zoneIndex / zoneName belong to
 
     void dumpClips( const FlashPlayer::Clip &clip, const FlashDefinitions &definitions, const std::string &path, int32_t depth );
     // GAUGES.vmf and the car gauge bank.
