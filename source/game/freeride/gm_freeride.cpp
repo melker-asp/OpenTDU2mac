@@ -7325,8 +7325,8 @@ void GMFreeRide::tick( float deltaTime ) {
             }
             return;
         }
-        if ( gpInput->wasPressed( eInputAction::IA_MenuBack ) || gpInput->wasPressed( eInputAction::IA_Map ) ||
-             gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( mapScreen.takeMouseBack() || gpInput->wasPressed( eInputAction::IA_MenuBack ) ||
+             gpInput->wasPressed( eInputAction::IA_Map ) || gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
             if ( mapScreen.isContest() && mapScreen.contestBack() ) {
                 return; // the extended pop-up closes first
             }
@@ -7370,7 +7370,8 @@ void GMFreeRide::tick( float deltaTime ) {
                     mapScreen.contestStep( -1 );
                 } else if ( gpInput->wasPressed( eInputAction::IA_MenuDown ) ) {
                     mapScreen.contestStep( 1 );
-                } else if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) && mapScreen.contestAccept() ) {
+                } else if ( ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) &&
+                            mapScreen.contestAccept() ) {
                     std::string race;
                     if ( mapScreen.takeContestRace( race ) ) {
                         pendingContestRace = race;
@@ -7387,7 +7388,7 @@ void GMFreeRide::tick( float deltaTime ) {
                 mapScreen.cardPage( -1 );
             } else if ( gpInput->wasPressed( eInputAction::IA_MenuRight ) ) {
                 mapScreen.cardPage( 1 );
-            } else if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
+            } else if ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
                 mapScreen.cardAccept();
                 std::string travelIsland;
                 if ( mapScreen.takeIslandTravel( travelIsland ) ) {

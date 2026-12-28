@@ -1202,7 +1202,32 @@ void MapScreen::updateIslandView( float deltaTime ) {
 void MapScreen::updateMouse() {
     float previousX = mouseX, previousY = mouseY;
     MouseOnCanvas( mouseX, mouseY );
-    if ( !isUiShown() || isCardExtended() || bContest ) {
+    // The tab row and the prompt bar are not the map. The movie gets the pointer only (hover): its own buttons would
+    // run Back and OK a second time, and open the filter panel, which the game does not have yet.
+    const bool bOnTabs = mouseY < 118.0f, bOnBar = mouseY > kMapHeight - 105.0f;
+    if ( isUiShown() && ( bOnTabs || bOnBar || bMouseOnFrame ) ) {
+        player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), gpInput->wasMouseMoved(), false, false );
+    }
+    bMouseOnFrame = bOnTabs || bOnBar;
+    if ( isUiShown() && bMouseOnFrame && gpInput->wasMouseClicked() ) {
+        float stageX = 0.0f, stageY = 0.0f, x = 0.0f, y = 0.0f;
+        player.getMouseStagePosition( stageX, stageY );
+        const auto isOn = [&]( const char *pGlyph ) {
+            return player.getClipStagePosition( pGlyph, x, y ) && stageX > x - 25.0f && stageX < x + 90.0f &&
+                   std::fabs( stageY - y ) < 28.0f;
+        };
+        if ( bOnBar ) {
+            bMouseAccept = isOn( "/help/txt/a_" );
+            bMouseBack = !bMouseAccept && isOn( "/help/txt/b_" );
+        } else if ( !bContest && !isCardExtended() && player.getClipStagePosition( "/presets", x, y ) ) {
+            const int32_t tab = static_cast<int32_t>( floorf( ( stageX - x - 124.75f ) / 63.0f + 0.5f ) ); // bt_0 .. bt_5 [DATA]
+            if ( tab >= 0 && tab <= 5 && tab != currentTab && std::fabs( stageY - y - 108.0f ) < 30.0f ) {
+                player.setVariableNumber( "/presets:num_ic_tmp", tab );
+                player.invoke( "/presets", "Clic", {} );
+            }
+        }
+    }
+    if ( !isUiShown() || isCardExtended() || bContest || ( bMouseOnFrame && !bMouseHeld ) ) {
         bMouseHeld = false;
         return;
     }

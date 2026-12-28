@@ -256,6 +256,12 @@ public:
         bMouseAccept = false;
         return bAccept;
     }
+    // The same for Back, clicked on the prompt bar.
+    bool takeMouseBack() {
+        const bool bBack = bMouseBack;
+        bMouseBack = false;
+        return bBack;
+    }
     // True once when "Go there" was chosen: the point to fast travel to.
     bool takeFastTravel( Vector3f &outPoint );
     inline bool hasRoute() const { return routePoints.size() > 1; }
@@ -426,7 +432,8 @@ private:
     float wheelTimer = 0.0f;
     float wheelIdle = 0.0f; // seconds since the last scroll event
     bool bWheelStep = false;
-    bool bMouseHeld = false, bMouseDragged = false, bMouseAccept = false;
+    bool bMouseHeld = false, bMouseDragged = false, bMouseAccept = false, bMouseBack = false;
+    bool bMouseOnFrame = false; // over the tab row or the prompt bar
     float mouseX = 0.0f, mouseY = 0.0f, mousePressX = 0.0f, mousePressY = 0.0f; // canvas px
     Vector3f playerPosition;
     float playerHeadingX = 0.0f, playerHeadingZ = 1.0f;
