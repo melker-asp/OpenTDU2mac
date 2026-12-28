@@ -50,6 +50,47 @@ struct OcclusionProbe {
     bool bPending = false;
 };
 
+// -terrainholetest: logs what the frame that last used this frame slot counted.
+void ReadTerrainHoleTest( RenderDevice &device, uint64_t frame, const Vector3f &camera, uint32_t numPixels ) {
+    struct Tested {
+        uint64_t Frame = 0;
+        Vector3f Camera;
+    };
+    static Tested tested[RenderDevice::kFramesInFlight];
+    static uint32_t numFrames = 0, numHoleFrames = 0;
+    static uint64_t maxSkipped = 0, maxMissing = 0, sumMissing = 0, maxMissingFrame = 0;
+    static Vector3f maxMissingCamera;
+    Tested &slot = tested[device.getFrameSlot()];
+    uint64_t counts[RenderDevice::kNumSampleCounts] = {};
+    if ( device.readSampleCounts( counts ) ) {
+        numFrames++;
+        if ( counts[0] > 0 ) {
+            numHoleFrames++;
+            OTDU_LOG_INFO( "[holes] frame %llu: %llu px of skipped ground in sight, camera %.1f %.1f %.1f\n",
+                           static_cast<unsigned long long>( slot.Frame ), static_cast<unsigned long long>( counts[0] ),
+                           slot.Camera.x, slot.Camera.y, slot.Camera.z );
+        }
+        maxSkipped = Max( maxSkipped, counts[0] );
+        sumMissing += counts[1];
+        if ( counts[1] > maxMissing ) {
+            maxMissing = counts[1];
+            maxMissingFrame = slot.Frame;
+            maxMissingCamera = slot.Camera;
+        }
+        if ( numFrames % 300 == 0 ) {
+            OTDU_LOG_INFO( "[holes] %u frames, %u with skipped ground in sight (max %llu px); the lowered ground shows "
+                           "%.2f %% on average since the last line, max %.2f %% in frame %llu at %.1f %.1f %.1f\n",
+                           numFrames, numHoleFrames, static_cast<unsigned long long>( maxSkipped ),
+                           100.0 * static_cast<double>( sumMissing ) / 300.0 / numPixels,
+                           100.0 * static_cast<double>( maxMissing ) / numPixels,
+                           static_cast<unsigned long long>( maxMissingFrame ), maxMissingCamera.x, maxMissingCamera.y,
+                           maxMissingCamera.z );
+            sumMissing = maxMissing = 0;
+        }
+    }
+    slot = { frame, camera };
+}
+
 void EvaluateOcclusionProbe( OcclusionProbe &probe ) {
     const uint32_t width = probe.Width, height = probe.Height;
     const float *pDepth = static_cast<const float *>( probe.pDepth->pMapped );
@@ -1675,6 +1716,15 @@ void EdenSceneView::renderOffscreen() {
             p = pComma != nullptr ? pComma + 1 : "";
         }
     }
+    // -terrainholetest [m]: counts, on the GPU, the pixels where ground is
+    // missing from the picture (EdenWorld::drawSkippedGround and
+    // drawLoweredGround, 12 m by default). Every frame with skipped ground in
+    // sight is logged, and a summary every 300 frames.
+    static const bool bHoleTest = CmdLine::HasArg( "-terrainholetest" );
+    static const float holeTestDepth = static_cast<float>( Max( 1, CmdLine::GetArgInt( "-terrainholetest", 12 ) ) );
+    if ( bHoleTest && !bShowcase && !bMapView ) {
+        ReadTerrainHoleTest( device, sceneFrame, params.CameraPosition, pSceneTarget->Width * pSceneTarget->Height );
+    }
     device.beginGpuPass( "prepass" );
     device.beginRenderTarget( pSceneTarget, true, ColorRGBA( 0.0f, 0.0f, 0.0f, 1.0f ) );
     pRenderer->setDepthOnly( true );
@@ -1711,6 +1761,15 @@ void EdenSceneView::renderOffscreen() {
                                 prepassViewProjection, params.CameraPosition, cameraForward, world.getDrawEpoch() );
         device.beginRenderTarget( pSceneTarget, false );
         pRenderer->resumeScene();
+    }
+    if ( bHoleTest && !bShowcase && !bMapView ) {
+        // After the copy for the occlusion grid, which must not see this.
+        device.beginSampleCount( 0 );
+        world.drawSkippedGround( *pRenderer );
+        device.endSampleCount( 0 );
+        device.beginSampleCount( 1 );
+        world.drawLoweredGround( *pRenderer, holeTestDepth );
+        device.endSampleCount( 1 );
     }
     drawObjects( *pRenderer, ePass::DepthPrepass );
     if ( bOcclusionProbe ) {

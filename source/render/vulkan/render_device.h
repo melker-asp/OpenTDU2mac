@@ -398,6 +398,14 @@ public:
     // must be called outside one: right before the pass's beginRenderTarget.
     void beginGpuPass( const char *pName );
     void endGpuPass();
+    // Pixels that pass the depth test between begin and end (occlusion
+    // queries, for the -terrainholetest measurement). readSampleCounts goes
+    // first, outside a render pass: it fetches what this frame slot counted
+    // last time (false: nothing yet) and readies the counters.
+    static constexpr uint32_t kNumSampleCounts = 2;
+    bool readSampleCounts( uint64_t ( &counts )[kNumSampleCounts] );
+    void beginSampleCount( uint32_t counter );
+    void endSampleCount( uint32_t counter );
 
 private:
     struct FrameData {
@@ -513,6 +521,12 @@ private:
     uint32_t gpuNumAverages = 0;
     uint32_t gpuReadFrames = 0;
     void readGpuPasses();
+    struct SampleCountSlot {
+        VkQueryPool QueryPool = VK_NULL_HANDLE;
+        bool bCounted = false;
+    };
+    bool bPreciseSampleCounts = false; // pixels, not just "some"
+    SampleCountSlot sampleCounts[kFramesInFlight]; // created by the first readSampleCounts
 
     VkCommandPool uploadCommandPool;
     // Batched texture uploads (see createTexture): the copies of every texture

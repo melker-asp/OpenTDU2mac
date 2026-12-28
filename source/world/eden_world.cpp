@@ -815,6 +815,16 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
     }
     const float tileSize = kTileQuads * terrain.Spacing;
     uint32_t runFirst = 0, runEnd = 0; // the indices waiting to be drawn
+    static const bool bHoleTest = CmdLine::HasArg( "-terrainholetest" );
+    const bool bKeepSkipped = bHoleTest && renderer.isDepthOnly();
+    const auto skip = [&]( uint32_t first, uint32_t end ) {
+        if ( bKeepSkipped ) {
+            SkippedGround skipped = { mesh, &material, origin };
+            skipped.Mesh.FirstIndex = first;
+            skipped.Mesh.IndexCount = end - first;
+            skippedGround.push_back( skipped );
+        }
+    };
     const auto flush = [&]() {
         if ( runEnd > runFirst ) {
             mesh.FirstIndex = runFirst;
@@ -837,13 +847,17 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         const float z = origin.z + static_cast<float>( tile / kTilesPerSide ) * tileSize;
         const Vector3f boxMin( x - kPad, origin.y + terrain.TileHeights[tile * 2] - kPad, z - kPad );
         const Vector3f boxMax( x + tileSize + kPad, origin.y + terrain.TileHeights[tile * 2 + 1] + kPad, z + tileSize + kPad );
-        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) ) {
+        // -terrainholecontrol: leaves out tiles in sight, to see the test find them.
+        static const bool bHoleControl = CmdLine::HasArg( "-terrainholecontrol" );
+        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) || ( bHoleControl && tile % 11 == 0 ) ) {
+            skip( first, end );
             continue;
         }
         // Behind the buildings (main view): far tiles only, see kOccludeDistance.
         const float dx = Max( 0.0f, Max( boxMin.x - camera.x, camera.x - boxMax.x ) );
         const float dz = Max( 0.0f, Max( boxMin.z - camera.z, camera.z - boxMax.z ) );
         if ( dx * dx + dz * dz > kOccludeDistance * kOccludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
+            skip( first, end );
             continue;
         }
         if ( first != runEnd ) {
@@ -3462,7 +3476,28 @@ void EdenWorld::destroyHeightfieldRt( Heightfield &terrain ) {
     }
 }
 
+void EdenWorld::drawSkippedGround( EdenRenderer &renderer ) {
+    for ( const SkippedGround &skipped : skippedGround ) {
+        renderer.draw( skipped.Mesh, *skipped.pMaterial, Matrix4x4f::Translation( skipped.Origin ) );
+    }
+}
+
+void EdenWorld::drawLoweredGround( EdenRenderer &renderer, float depth ) {
+    for ( const auto &pArea : areas ) {
+        if ( !pArea->Terrain.Materials.empty() ) {
+            EdenMesh mesh = pArea->Terrain.Mesh;
+            mesh.pIndexBuffer = pGridIndices;
+            mesh.IndexCount = numGridIndices;
+            renderer.draw( mesh, pArea->Terrain.Materials[0],
+                           Matrix4x4f::Translation( pArea->Origin - Vector3f( 0.0f, depth, 0.0f ) ) );
+        }
+    }
+}
+
 void EdenWorld::draw( EdenRenderer &renderer, const Vector3f &cameraPosition ) {
+    if ( renderer.isDepthOnly() ) {
+        skippedGround.clear();
+    }
     static const bool bNoAreas = CmdLine::HasArg( "-noareas" );
     static const bool bNoTerrain = CmdLine::HasArg( "-noterrain" );
     static const bool bNoObjects = CmdLine::HasArg( "-noobjects" );

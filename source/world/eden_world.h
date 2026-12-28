@@ -66,6 +66,13 @@ public:
     // Changes whenever the DRAWN sector set changes (a sector shown, revealed or
     // unloaded): the occlusion grid of an older set is not trusted (the coarse
     // area terrain a new sector replaces was still in its depth).
+    // -terrainholetest, inside the depth pre-pass of the main view, after
+    // draw(): the ground tiles that draw() left out (a pixel of them that
+    // passes the depth test is a hole in the picture), and the loaded areas'
+    // whole 24 m ground lowered by `depth` metres (visible where the ground
+    // is missing for any reason).
+    void drawSkippedGround( EdenRenderer &renderer );
+    void drawLoweredGround( EdenRenderer &renderer, float depth );
     inline uint32_t getDrawEpoch() const { return drawEpoch; }
     // Called when a sector / area object model has just loaded or is about to
     // be destroyed. EdenSceneView uses it to keep the NIGHTLMAP material list
@@ -572,6 +579,12 @@ private:
     GPUBuffer *pIslandIndexBuffer = nullptr; // quads not covered by loaded areas
     uint32_t numIslandIndices = 0;
     GridTiles islandTiles;
+    struct SkippedGround {
+        EdenMesh Mesh;
+        const EdenMaterial *pMaterial = nullptr;
+        Vector3f Origin;
+    };
+    std::vector<SkippedGround> skippedGround; // of the last depth pre-pass, -terrainholetest only
     bool bIslandIndicesDirty = true;
     bool bIslandTerrainEnabled = false;
     bool bAreasEnabled = true;
