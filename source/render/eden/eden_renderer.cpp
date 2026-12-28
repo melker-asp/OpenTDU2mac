@@ -560,7 +560,16 @@ bool EdenRenderer::initialize( RenderDevice *pRenderDevice, TextureCache *pCache
     // -noparallelrecord (or 0 workers) records every draw inline.
     {
         const uint32_t hardware = Max( 1u, std::thread::hardware_concurrency() );
+#if defined( __APPLE__ )
+        // Off: MoltenVK stores the secondary buffers and encodes them on the
+        // submitting thread anyway, and every flush ends the render pass, which
+        // a tile based GPU pays with a store and a load of the whole target.
+        // Measured on an M2 (Ibiza town): 30.0 -> 28.0 ms, CPU 14.9 -> 10.3 ms.
+        const int32_t defaultWorkers = 0;
+        ( void )hardware;
+#else
         const int32_t defaultWorkers = static_cast<int32_t>( Min( 6u, hardware > 2 ? hardware - 2 : 0u ) );
+#endif
         const int32_t workers =
             CmdLine::HasArg( "-noparallelrecord" ) ? 0 : Clamp( CmdLine::GetArgInt( "-recordthreads", defaultWorkers ), 0, 15 );
         if ( workers > 0 ) {
