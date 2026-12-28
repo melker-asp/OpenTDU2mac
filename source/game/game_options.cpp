@@ -241,7 +241,7 @@ void ApplyQualityProfile( GameOptions &options, int32_t profile ) {
         options.OceanReflections = 2;
         options.DrawDistance = 100;
         options.EnvQuality = 3;
-        options.TextureQuality = 2; // 4x anisotropic
+        options.TextureQuality = 3; // 16x anisotropic: no measurable cost on the M2
         break;
     default: // 0 Custom: keep the player's own values.
         break;
