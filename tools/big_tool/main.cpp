@@ -295,18 +295,25 @@ static int Verify( BigArchive &archive, const NameMap &names ) {
     std::sort( sorted.begin(), sorted.end(), []( const BigEntry *pA, const BigEntry *pB ) {
         return pA->Offset != pB->Offset ? pA->Offset < pB->Offset : pA->Size < pB->Size;
     } );
-    for ( size_t i = 1; i < sorted.size(); i++ ) {
-        const BigEntry &previous = *sorted[i - 1];
+    uint64_t covered = 0; // end of the data seen so far
+    uint64_t numUnused = 0;
+    for ( size_t i = 0; i < sorted.size(); i++ ) {
         const BigEntry &entry = *sorted[i];
-        const bool bSame = previous.Offset == entry.Offset && previous.Size == entry.Size;
-        if ( !bSame && previous.Offset + previous.Size > entry.Offset ) {
+        const bool bSame = i > 0 && sorted[i - 1]->Offset == entry.Offset &&
+                           sorted[i - 1]->Size == entry.Size;
+        if ( entry.Offset > covered ) {
+            numUnused += entry.Offset - covered;
+        } else if ( entry.Offset < covered && !bSame ) {
             report( entry, "overlaps another entry" );
         }
+        covered = std::max( covered, entry.Offset + entry.Size );
     }
+    numUnused += archive.getDataSize() - covered;
 
-    printf( "%zu files, %llu bytes in a %llu byte archive\n", entries.size(),
-            static_cast<unsigned long long>( totalSize ),
-            static_cast<unsigned long long>( archive.getDataSize() ) );
+    printf( "%zu files, %llu bytes in a %llu byte archive, %llu bytes unused\n",
+            entries.size(), static_cast<unsigned long long>( totalSize ),
+            static_cast<unsigned long long>( archive.getDataSize() ),
+            static_cast<unsigned long long>( numUnused ) );
     printf( "%u banks (KNAB), %u XMB, %u names known, %u entries not 4 byte aligned\n",
             numBanks, numXmb, numNamed, numUnaligned );
     if ( numBanks + numXmb == 0 && !entries.empty() ) {

@@ -3,7 +3,7 @@
 // Reader for the retail "bigfiles": one .big (the payloads) plus one .map (the
 // index) with the same stem, e.g. bigfile_EU_1.big / bigfile_EU_1.map.
 // Read-only, and independent of GSFile, so the tools and the engine can share
-// it. The format and what is (not) verified about it: docs/re/bigfile_spec.md.
+// it. The format: docs/re/bigfile_spec.md.
 //
 //   .map  an XMB document: Directory { Version; Hashcodes[]; Files[] }.
 //         Hashcodes[i] is the path hash (BigPathHash) of Files[i].

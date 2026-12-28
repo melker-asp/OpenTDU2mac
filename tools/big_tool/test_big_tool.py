@@ -4,8 +4,7 @@
     python3 tools/big_tool/test_big_tool.py build/bin/otdu2_big_tool
 
 The .map / .big bytes are laid out here by hand from docs/re/bigfile_spec.md,
-without the C++ reader or writer, so a layout mistake does not cancel out. They
-prove that the tool follows that description, not that the description is right.
+without the C++ reader or writer, so a layout mistake does not cancel out.
 Standard library only.
 """
 import os
@@ -36,11 +35,12 @@ def mask(data):
     return bytes(b ^ KEY[i % 4] for i, b in enumerate(data))
 
 
-def make_map(entries, big_endian=True, x360=False, count=None, num_hashes=None):
+def make_map(entries, big_endian=True, compressed=False, count=None, num_hashes=None,
+             offset_name="BigfileOffset"):
     """entries: list of (hash, size, offset)."""
     e = ">" if big_endian else "<"
     names = ["ARRAY_OF_File", "BigfileOffset", "CompressedSize", "Directory", "File", "Files",
-             "Hashcodes", "OBJECT", "SINT32", "SINT64", "Size", "UINT64", "UncompressedSize",
+             "Hashcodes", "OBJECT", "Position", "SINT32", "UINT64", "UncompressedSize",
              "Version"]
     pool, at = b"", {}
     for name in names:
@@ -57,29 +57,21 @@ def make_map(entries, big_endian=True, x360=False, count=None, num_hashes=None):
         return struct.pack(e + "II", word, at[name]) if big_endian else \
             struct.pack(e + "II", at[name], word)
 
-    # 0 SINT32, 1 SINT64, 2 UINT64, 3.. File, then Directory
-    types = record(0x00020004, "SINT32") + record(0x00040005, "SINT64") + record(0x00040009, "UINT64")
-    if x360:
-        types += record(6 << 16 | 0x30, "File") + field(0, "UncompressedSize") + \
-            field(0, "CompressedSize") + field(0, "BigfileOffset")
-        root = 7
-    else:
-        types += record(6 << 16 | 0x20, "File") + field(0, "Size") + field(1, "BigfileOffset")
-        root = 6
+    # record indices: 0 SINT32, 1 UINT64, 2 File (+ 3 fields), 6 Directory (+ 3 fields)
+    types = record(0x00020004, "SINT32") + record(0x00040009, "UINT64")
+    types += record(6 << 16 | 0x30, "File") + field(0, "UncompressedSize") + \
+        field(0, "CompressedSize") + field(0, offset_name)
     types += record(10 << 16 | 0x30, "Directory") + field(0, "Version") + \
-        field(2, "Hashcodes", True) + field(3, "Files", True)
+        field(1, "Hashcodes", True) + field(2, "Files", True)
 
     n = len(entries) if count is None else count
     nh = n if num_hashes is None else num_hashes
     data = struct.pack(e + "5I", 0, nh, 24, n, 24 + 8 * len(entries)) + b"AAAA"
     data += b"".join(struct.pack(e + "Q", h) for h, _, _ in entries)
-    if x360:
-        data += b"".join(struct.pack(e + "III", s, s, o) for _, s, o in entries)
-    else:
-        data += b"".join(struct.pack(e + "Iq", s, o) for _, s, o in entries)
+    data += b"".join(struct.pack(e + "III", s, s if compressed else 0, o) for _, s, o in entries)
     types_at = 28 + len(pool)
     header = b"XMBF\x01\x01\0\0" + struct.pack(
-        e + "5I", 28, types_at, types_at + len(types), 0, root * 2)
+        e + "5I", 28, types_at, types_at + len(types), 0, 6 * 2)
     return header + pool + types + data
 
 
@@ -232,8 +224,8 @@ class BigToolTest(unittest.TestCase):
 
     def test_entries_outside(self):
         self.big.write_bytes(bytes(100))
-        for size, offset in ((101, 0), (1, 100), (10, 95), (0xFFFFFFFF, 50), (1, 1 << 40), (1, -1),
-                             (16, -8), (0xFFFFFFFF, (1 << 63) - 1)):
+        for size, offset in ((101, 0), (1, 100), (10, 95), (0xFFFFFFFF, 50), (1, 0x80000000),
+                             (1, 0xFFFFFFFF), (0xFFFFFFFF, 0xFFFFFFFF)):
             with self.subTest(size=size, offset=offset):
                 self.map.write_bytes(make_map([(1, size, offset)]))
                 self.assert_fails(self.run_tool("verify", self.big), "outside of the archive")
@@ -258,9 +250,24 @@ class BigToolTest(unittest.TestCase):
         self.build({"a.bnk": make_bank(64, stated=65)})
         self.assert_fails(self.run_tool("verify", self.big), "states another size")
 
-    def test_x360_archive_is_refused(self):
-        self.build(self.files(), x360=True)
-        self.assert_fails(self.run_tool("verify", self.big), "Xbox 360 archive")
+    def test_unsupported_formats_are_refused(self):
+        self.build(self.files(), compressed=True)
+        self.assert_fails(self.run_tool("verify", self.big), "compressed payloads")
+        self.build(self.files(), offset_name="Position")
+        self.assert_fails(self.run_tool("verify", self.big), "unknown record layout")
+
+    def test_offset_above_2_gb(self):
+        payload, offset = make_bank(4000), 0xC0000001
+        with open(self.big, "wb") as f:  # sparse, takes no real space
+            f.seek(offset)
+            f.write(mask(payload))
+        self.map.write_bytes(make_map([(path_hash("far.bnk"), len(payload), offset)]))
+        result = self.run_tool("verify", self.big)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("1 banks (KNAB)", result.stdout)
+        self.assertIn("%d bytes unused" % offset, result.stdout)
+        self.assertEqual(self.run_tool("extract", self.big, self.out, "-only", "far.bnk").returncode, 0)
+        self.assertEqual((self.out / "far.bnk").read_bytes(), payload)
 
     # --- extract stays inside the output folder ---
 

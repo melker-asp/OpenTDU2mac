@@ -22,14 +22,23 @@ std::array<uint64_t, 256> BuildHashTable() {
     return table;
 }
 
-bool IsInteger64( const XmbType &type ) {
-    return !type.bComposite && ( type.Primitive == eXmbPrimitive::XP_Int64 ||
-                                 type.Primitive == eXmbPrimitive::XP_UInt64 );
+bool IsInteger( const XmbType &type, uint32_t size ) {
+    return !type.bComposite && type.Primitive >= eXmbPrimitive::XP_Int8 &&
+           type.Primitive <= eXmbPrimitive::XP_UInt64 && type.Size == size;
 }
 
-bool IsInteger32( const XmbType &type ) {
-    return !type.bComposite && ( type.Primitive == eXmbPrimitive::XP_Int32 ||
-                                 type.Primitive == eXmbPrimitive::XP_UInt32 );
+// Offset of a 32-bit integer field in its record.
+bool GetField( const XmbDocument &document, const XmbType &record, const char *pName,
+               uint32_t &outOffset ) {
+    const XmbType::Field *pField = record.findField( pName );
+    if ( pField == nullptr || pField->bArray ||
+         pField->TypeIndex >= document.getTypes().size() ||
+         !IsInteger( document.getType( pField->TypeIndex ), 4 ) ||
+         pField->Offset + 4 > record.Size ) {
+        return false;
+    }
+    outOffset = pField->Offset;
+    return true;
 }
 
 // Finds an array field of the root object and checks that it fits in the file.
@@ -186,29 +195,14 @@ bool BigArchive::parseMap( const std::vector<uint8_t> &buffer, std::string &outE
                    std::to_string( numFiles ) + " files)";
         return false;
     }
-    if ( pFile->findField( "CompressedSize" ) != nullptr ) {
-        outError = "this is an Xbox 360 archive (compressed payloads), only the PC "
-                   "format is supported";
-        return false;
-    }
 
-    // PC record: one 32-bit size and one 64-bit offset. The order comes from the
-    // type table; anything else is refused instead of guessed.
-    const XmbType::Field *pSize = nullptr;
-    const XmbType::Field *pOffset = nullptr;
-    for ( const XmbType::Field &field : pFile->Fields ) {
-        if ( field.bArray || field.TypeIndex >= document.getTypes().size() ) {
-            continue;
-        }
-        const XmbType &type = document.getType( field.TypeIndex );
-        if ( IsInteger32( type ) ) {
-            pSize = &field;
-        } else if ( IsInteger64( type ) ) {
-            pOffset = &field;
-        }
-    }
-    if ( !IsInteger64( *pHash ) || pSize == nullptr || pOffset == nullptr ||
-         pFile->Fields.size() != 2 || pFile->Size != 12 ) {
+    // The record is found by its field names; an unknown one is refused instead
+    // of guessed.
+    uint32_t sizeField = 0, compressedField = 0, offsetField = 0;
+    if ( !IsInteger( *pHash, 8 ) || !pFile->bComposite ||
+         !GetField( document, *pFile, "UncompressedSize", sizeField ) ||
+         !GetField( document, *pFile, "CompressedSize", compressedField ) ||
+         !GetField( document, *pFile, "BigfileOffset", offsetField ) ) {
         outError = "the .map has an unknown record layout (" +
                    std::to_string( pFile->Size ) + " bytes:";
         for ( const XmbType::Field &field : pFile->Fields ) {
@@ -226,8 +220,15 @@ bool BigArchive::parseMap( const std::vector<uint8_t> &buffer, std::string &outE
     for ( uint32_t i = 0; i < numFiles; i++ ) {
         BigEntry &entry = entries[i];
         entry.Hash = document.readU64( hashesOffset + i * 8 );
-        entry.Size = document.readU32( filesOffset + i * 12 + pSize->Offset );
-        entry.Offset = document.readU64( filesOffset + i * 12 + pOffset->Offset );
+        // The schema says SINT32, but the retail offsets go past 2 GB: unsigned.
+        const uint32_t record = filesOffset + i * pFile->Size;
+        entry.Size = document.readU32( record + sizeField );
+        entry.Offset = document.readU32( record + offsetField );
+        if ( document.readU32( record + compressedField ) != 0 ) {
+            outError = "the archive has compressed payloads (Xbox 360), only the PC "
+                       "format is supported";
+            return false;
+        }
         hashToIndex.emplace( entry.Hash, i );
     }
     return true;
@@ -256,8 +257,7 @@ bool BigArchive::read( const BigEntry &entry, uint32_t position, void *pOutBuffe
             return false;
         }
     }
-    // [INF] the key restarts at every entry (the known extractor unmasks one
-    // payload at a time). It only matters for entries not aligned to 4 bytes.
+    // The key restarts at every entry: most entries are not aligned to 4 bytes.
     for ( uint32_t i = 0; i < size; i++ ) {
         pBytes[i] ^= kPayloadKey[( position + i ) & 3];
     }
