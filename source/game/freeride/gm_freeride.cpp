@@ -3703,7 +3703,6 @@ void GMFreeRide::openChampionshipScreen( const LicenseInfo &championship ) {
         done += IsTestPassed( race ) ? 1 : 0;
     }
     info.ChallDone = std::to_string( done ) + "/" + std::to_string( championship.Challenges.size() );
-    bool bPreviousDone = true;
     for ( const std::string &name : championship.Challenges ) {
         MapScreen::ContestInfo::Race race;
         race.Name = name;
@@ -3728,12 +3727,15 @@ void GMFreeRide::openChampionshipScreen( const LicenseInfo &championship ) {
                         : mode == Ig2Challenge::ModeSpeedtrap ? "speedtrap"
                         : mode == Ig2Challenge::ModeRace      ? "race"
                                                               : "speed";
-            race.Rules = LocStr( mode == Ig2Challenge::ModeTimeAttack ? 2212 : mode == Ig2Challenge::ModeSpeedtrap ? 2244 : 197,
+            race.Rules = LocStr( mode == Ig2Challenge::ModeTimeAttack  ? 2212
+                                 : mode == Ig2Challenge::ModeSpeedtrap ? 2244
+                                 : mode == Ig2Challenge::ModeSpeed     ? 2190
+                                 : challenge.isEliminator()            ? 2238
+                                                                       : 197,
                                  "Be the first to cross the finish line." );
         }
         race.Reward = money( championship.RaceMoney );
-        race.bEnterable = bPreviousDone && IsRaceRunnable( name );
-        bPreviousDone = IsRaceRunnable( name ) ? IsTestPassed( name ) : bPreviousDone;
+        race.bEnterable = IsRaceEnterable( championship, name );
         info.Races.push_back( race );
     }
     Vector3f centre = carWorld.getTranslation();
@@ -3948,6 +3950,7 @@ void GMFreeRide::startLicenseTest( const std::string &test ) {
         }
     }
     placeCar( licenseTest.getSpawnPosition(), licenseTest.getStartHeading() );
+    raceResultDelay = -1.0f;
     hud.closeEnterSpot();
     const std::string title = licenseTest.getChallenge().getTitle();
     // The school's instructor rides beside the player in every test (Marco asphalt, Jane dirt, Todd classic: SPT_ NPCs).
@@ -3960,6 +3963,16 @@ void GMFreeRide::startLicenseTest( const std::string &test ) {
         OTDU_LOG_INFO( "FREERIDE: test instructor '%s' %s\n", pConfig, bPassengerSeated ? "seated" : "not loaded" );
     }
     startRaceOpponents( test );
+    if ( autoDrive.isRacing() ) {
+        std::vector<Vector3f> line{ licenseTest.getStartPosition() };
+        for ( int32_t step = 0; step < licenseTest.getGateCount(); step++ ) {
+            line.push_back( licenseTest.getChallenge().getGates()[licenseTest.getSequenceGate( step )].Position );
+        }
+        RaceOpponents router;
+        router.setRoads( &mapScreen.getRoadNodes(), &mapScreen.getRoadEdges(), &mapScreen.getRoadShapes() );
+        autoRaceCourse = router.routeCourse( line, licenseTest.getStartHeading() );
+        autoDrive.restartCourse();
+    }
     // The overtaking test traffic (VEHI): the Lancia Deltas of the school, driving the course at their own speeds.
     schoolTraffic.stop();
     bSchoolTrafficBound = false;
@@ -4096,7 +4109,8 @@ void GMFreeRide::startRaceOpponents( const std::string &test ) {
     opponentsHold = -1.0f;
     hud.setRacePosition( 0, 0 );
     const Ig2Challenge &challenge = licenseTest.getChallenge();
-    if ( CmdLine::HasArg( "-noopponents" ) || challenge.getMode() != Ig2Challenge::ModeRace ) {
+    const bool bSpeedtrap = challenge.getMode() == Ig2Challenge::ModeSpeedtrap;
+    if ( CmdLine::HasArg( "-noopponents" ) || ( challenge.getMode() != Ig2Challenge::ModeRace && !bSpeedtrap ) ) {
         return;
     }
     // NbIA: the number of AI cars of the file (7 on every championship race,
@@ -4163,8 +4177,13 @@ void GMFreeRide::startRaceOpponents( const std::string &test ) {
     }
     if ( opponents.start( waypoints, licenseTest.getStartHeading(), entries,
                           [this]( float x, float z, float y, float &outHeight ) { return surfaceHeight( x, z, y, outHeight ); } ) ) {
-        // The finishing order decides a race with opponents, not the file's CtDw.
-        licenseTest.setTimeLimit( false );
+        // The finishing order decides a race with opponents, not the file's CtDw; the radars have to be passed in time.
+        licenseTest.setTimeLimit( bSpeedtrap );
+        opponents.setSpeedtrapRace( bSpeedtrap, static_cast<float>( challenge.getValue( "SP2R", 0 ) ) / 1000.0f );
+        if ( challenge.isEliminator() ) {
+            opponents.setEliminator( licenseTest.getGatesPerLap() );
+            hud.showHint( LocStr( 2238, "The car in last position at the end of each lap will be eliminated." ), 8.0f );
+        }
     }
 }
 
@@ -4249,6 +4268,10 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                                                                                                   std::atan2( gate.Forward.x, gate.Forward.z ) ),
                            Vector3f( 0.0f, 0.0f, 0.0f ) );
             bBefore = !bBefore;
+            // The next radar left is not always the same one from hop to hop: start each at its own near side.
+            if ( bBefore && licenseTest.isSpeedtrap() ) {
+                warpTimer = 0.0f;
+            }
         }
     }
     // -licensepark (test): once the run starts, the car is parked 25 m before
@@ -4287,7 +4310,17 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             OTDU_LOG_INFO( "FREERIDE: -licenseforce %s on %s\n", pForce, forcedFor.c_str() );
         }
     }
-    licenseTest.tick( deltaTime, vehicle.getWorldMatrix().getTranslation() );
+    // -licenseclock <s> (test): the clock a run starts with, so that a warped run comes in too late.
+    if ( licenseTest.getStage() == LicenseTest::eStage::Running && licenseTest.getTime() < 0.001f && CmdLine::HasArg( "-licenseclock" ) ) {
+        licenseTest.debugSetTime( static_cast<float>( CmdLine::GetArgInt( "-licenseclock", 0 ) ) );
+    }
+    // -licensespeed <km/h> (test): the speed the radars and the speed score see, for the warped runs.
+    static const char *pTestSpeed = CmdLine::GetArgValue( "-licensespeed" );
+    const float speedKmh = pTestSpeed != nullptr ? static_cast<float>( atof( pTestSpeed ) ) : vehicle.getSpeedKmh();
+    licenseTest.tick( deltaTime, vehicle.getWorldMatrix().getTranslation(), fabsf( speedKmh ) / 3.6f );
+    if ( licenseTest.isSpeedtrap() ) {
+        opponents.setPlayerTrapAverage( licenseTest.getTrapAverage() );
+    }
     if ( schoolTraffic.isActive() ) {
         const bool bRunning = licenseTest.getStage() == LicenseTest::eStage::Running;
         schoolTraffic.tickTraffic( deltaTime, bRunning );
@@ -4328,12 +4361,26 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
     if ( opponents.isActive() && opponentsHold <= 0.0f ) {
         tickRaceOpponents( deltaTime, licenseTest.getStage() == LicenseTest::eStage::Running, licenseTest.getTime() );
         if ( licenseTest.getStage() == LicenseTest::eStage::Countdown || licenseTest.getStage() == LicenseTest::eStage::Running ) {
-            hud.setRacePosition( opponents.getPlayerPosition(), opponents.getRacerCount() );
+            if ( !licenseTest.isSpeedtrap() || licenseTest.getGatesPassed() > 0 ) { // no average before the first radar
+                hud.setRacePosition( opponents.getPlayerPosition(), opponents.getRacerCount(),
+                                     licenseTest.isSpeedtrap() ? "speedtrap" : opponents.isEliminator() ? "eliminator" : "race" );
+            }
+        }
+        if ( opponents.isEliminator() && licenseTest.getStage() == LicenseTest::eStage::Running ) {
+            const std::string out = opponents.takeEliminated();
+            if ( !out.empty() ) {
+                hud.showHint( out + ": " + LocStr( 5723, "Eliminated" ), 5.0f );
+            }
+            if ( opponents.isPlayerEliminated() ) {
+                licenseTest.end( LicenseTest::eResult::Beaten );
+            } else if ( opponents.isPlayerAlone() ) {
+                licenseTest.end( LicenseTest::eResult::Passed );
+            }
         }
         // The whole field is home and the player still out a minute later:
         // the race is over for the player (last place) [INF].
         const float lastFinish = opponents.getLastFinishTime();
-        if ( licenseTest.getStage() == LicenseTest::eStage::Running && lastFinish >= 0.0f &&
+        if ( licenseTest.getStage() == LicenseTest::eStage::Running && lastFinish >= 0.0f && !licenseTest.isSpeedtrap() &&
              licenseTest.getTime() > lastFinish + 60.0f ) {
             OTDU_LOG_INFO( "FREERIDE: race %s: the field finished at %.1f s, the player is out - Beaten\n",
                            licenseTest.getChallenge().getName().c_str(), lastFinish );
@@ -4354,7 +4401,25 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         hud.showCountdown( goHold > 0.0f ? 0 : -1 );
         Vector3f gatePosition;
         int32_t gateIndex = 0;
-        if ( licenseTest.getNextGate( gatePosition, gateIndex ) ) {
+        if ( licenseTest.isSpeed() || licenseTest.isSpeedtrap() ) {
+            FreeRideHud::ScoreHud score;
+            score.Kind = licenseTest.isSpeed() ? FreeRideHud::ScoreHud::eKind::Speed : FreeRideHud::ScoreHud::eKind::Speedtrap;
+            score.Points = licenseTest.getPoints();
+            score.Goal = licenseTest.getPointsGoal();
+            score.bScoring = licenseTest.isScoring();
+            score.AverageKmh = licenseTest.getTrapAverage() * 3.6f;
+            const std::vector<float> &traps = licenseTest.getTrapSpeeds();
+            for ( size_t n = 0; n < traps.size(); n++ ) {
+                FreeRideHud::ScoreHud::Trap trap;
+                if ( traps[n] >= 0.0f ) {
+                    trap.SpeedKmh = traps[n] * 3.6f;
+                    trap.Place = opponents.isActive() ? opponents.getTrapPlace( licenseTest.getSequenceGate( n ), traps[n] ) : 1;
+                }
+                score.Traps.push_back( trap );
+            }
+            hud.setScoreHud( score );
+        }
+        if ( licenseTest.isSpeed() || licenseTest.getNextGate( gatePosition, gateIndex ) ) {
             // The retail readouts: the time, checkpoint n of the lap's N, lap
             // n of N (a circuit).
             FreeRideHud::RaceHud race;
@@ -4364,6 +4429,9 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             race.Checkpoints = licenseTest.getGatesPerLap();
             race.Lap = licenseTest.getLap();
             race.Laps = licenseTest.getLapCount();
+            if ( licenseTest.isSpeed() || licenseTest.isSpeedtrap() ) {
+                race.Limit = licenseTest.getChallenge().getLimitMs() / 1000.0f;
+            }
             // The school's HUD (the 360 clips): a test with a time limit (ChCD, "The Challenge has a time limit") counts it down
             // on the hourglass (T01 / T02 / T04), the others show the target under the count-up timer; pad tests (rsl1 0) show
             // no minimap.
@@ -4401,6 +4469,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         hud.showCountdown( -1 );
         hud.setRaceTimer( false, 0.0f, 0, 0 );
         hud.setRaceHud( FreeRideHud::RaceHud() );
+        hud.setScoreHud( FreeRideHud::ScoreHud() );
         hud.setPenaltyGauge( false, 0.0f, 0.0f );
         restoreSchoolCamera();
         schoolTraffic.stop();
@@ -4410,14 +4479,18 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         // "Beaten" with the place [INF: the retail result rule is ENC].
         std::string placeText;
         // The player crossed the line (before a place behind the winner relabels the result "Beaten").
-        const bool bFinishedLine = result == LicenseTest::eResult::Passed;
+        const bool bFinishedLine = result == LicenseTest::eResult::Passed || opponents.isPlayerEliminated();
         std::map<std::string, int32_t> racePoints; // this race's championship points, by racer
+        int32_t racePlace = 1;
+        std::vector<RaceOpponents::Standing> standings;
         if ( opponents.isActive() ) {
             if ( result == LicenseTest::eResult::Passed || result == LicenseTest::eResult::Beaten ) {
                 if ( result == LicenseTest::eResult::Passed ) {
                     opponents.playerFinished( time );
                 }
                 const int32_t place = opponents.getPlayerPosition();
+                racePlace = place;
+                standings = opponents.getStandings();
                 // Championship points by place: 10 8 6 4 3 2 1, then 0 [CODE-dev 0xa3aa70].
                 static const int32_t kPlacePoints[7] = { 10, 8, 6, 4, 3, 2, 1 };
                 int32_t index = 0;
@@ -4434,6 +4507,9 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             hud.setRacePosition( 0, 0 );
             opponentsHold = result == LicenseTest::eResult::Abandoned ? 0.01f : 8.0f;
             OTDU_LOG_INFO( "FREERIDE: race %s result %s%s\n", test.c_str(), LicenseResultText( result ), placeText.c_str() );
+        }
+        if ( CmdLine::HasArg( "-racetour" ) ) {
+            OTDU_LOG_INFO( "RaceTour: %s ended: %s%s\n", test.c_str(), LicenseResultText( result ), placeText.c_str() );
         }
         char text[200];
         snprintf( text, sizeof( text ), "%s: %s%s  %d:%02d.%02d", title.empty() ? test.c_str() : title.c_str(),
@@ -4452,16 +4528,40 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             }
         }
         const bool bLicenceWasObtained = pTestLicence != nullptr && IsLicenseObtained( *pTestLicence );
-        if ( !bLicenceTest || result == LicenseTest::eResult::Abandoned ) {
+        const LicenseInfo *pRaceChampionship = findRaceChampionship( test );
+        if ( !( bLicenceTest || pRaceChampionship != nullptr ) || result == LicenseTest::eResult::Abandoned ) {
             hud.showGoal( text );
         }
         // A championship race counts once the player finishes it, whatever the place: the championship is
-        // ranked on points and the medal follows the rank [CODE-dev 0xa3c8f0; INF that the finish counts].
-        const LicenseInfo *pRaceChampionship = findRaceChampionship( test );
-        const bool bChampFinish = pRaceChampionship != nullptr && bFinishedLine && result == LicenseTest::eResult::Beaten;
-        if ( pRaceChampionship != nullptr && !racePoints.empty() && bFinishedLine ) {
+        // ranked on points and the medal follows the rank [CODE-dev 0xa3c8f0; DATA DBLoc 6890]. A cup race
+        // has to be won [DATA DBLoc 6891]. The points of a complete championship stand.
+        const bool bChampFinish = pRaceChampionship != nullptr && !IsCup( *pRaceChampionship ) && bFinishedLine &&
+                                  result == LicenseTest::eResult::Beaten;
+        const bool bChampWasComplete = pRaceChampionship != nullptr && IsChampionshipComplete( *pRaceChampionship );
+        const int32_t moneyBefore = GetPlayerProfile().Money;
+        bool bChampReset = false;
+        if ( ( result == LicenseTest::eResult::Passed || bChampFinish ) && !racePoints.empty() && !bChampWasComplete &&
+             pRaceChampionship != nullptr ) {
             GetPlayerProfile().ChampRacePoints[test] = racePoints;
         }
+        int32_t raceMoney = 0;
+        // The championship's points table for the pages after the race (a cup has none).
+        const auto contestRows = [&]() {
+            std::vector<RaceResultScreen::Row> rows;
+            if ( pRaceChampionship == nullptr || IsCup( *pRaceChampionship ) ) {
+                return rows;
+            }
+            for ( const ChampionshipRank &rank : GetChampionshipRanking( *pRaceChampionship ) ) {
+                const bool bPlayer = rank.Name == "PLAYER";
+                std::string rankCar = bPlayer ? setup.Db.ModelName : std::string();
+                for ( const RaceOpponents::Standing &standing : standings ) {
+                    rankCar = !bPlayer && standing.Name == rank.Name ? standing.Car : rankCar;
+                }
+                rows.push_back( { bPlayer ? GetPlayerProfile().Name : rank.Name, rankCar, std::to_string( rank.Points ), bPlayer } );
+            }
+            return rows;
+        };
+        raceResultInfo = RaceResultScreen::Info();
         if ( result == LicenseTest::eResult::Passed || bChampFinish ) {
             PlayerProfile &profile = GetPlayerProfile();
             auto best = profile.PassedTests.find( test );
@@ -4471,15 +4571,17 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             if ( bFirstPass || time < best->second ) {
                 profile.PassedTests[test] = time;
             }
-            // Championship prizes: _racemoneyreward the first time a race is
-            // won, _champmoneyreward when the last one is [DATA amounts; INF
-            // when they are paid].
+            // Championship prizes: _racemoneyreward for a place in the top three, _champmoneyreward when the
+            // championship ends on the podium [DATA amounts and rule: DBLoc 6890].
             if ( pChampionship != nullptr && bFirstPass ) {
-                profile.Money += pChampionship->RaceMoney;
-                std::string prize = "+$" + std::to_string( pChampionship->RaceMoney );
-                if ( !bWasComplete && IsChampionshipComplete( *pChampionship ) ) {
+                raceMoney = racePlace <= 3 ? pChampionship->RaceMoney : 0;
+                profile.Money += raceMoney;
+                std::string prize = raceMoney > 0 ? "+$" + std::to_string( raceMoney ) : std::string();
+                bChampReset = IsChampionshipComplete( *pChampionship ) && !IsCup( *pChampionship ) &&
+                              GetChampionshipPlace( *pChampionship ) > 3;
+                if ( !bWasComplete && IsChampionshipComplete( *pChampionship ) && !bChampReset ) {
                     profile.Money += pChampionship->ChampMoney;
-                    prize = pChampionship->Name + " complete!  +$" + std::to_string( pChampionship->RaceMoney + pChampionship->ChampMoney );
+                    prize = pChampionship->Name + " complete!  +$" + std::to_string( raceMoney + pChampionship->ChampMoney );
                     OTDU_LOG_INFO( "FREERIDE: championship '%s' complete (+$%d)\n", pChampionship->Name.c_str(),
                                    pChampionship->ChampMoney );
                     // A cup (class 0): DBRewardXP RACING_CUP_<ISLAND><n> (IBIZA1, HAWAI1, HAWAI2) [DATA names,
@@ -4487,33 +4589,11 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                     // for a medal rule - the port has none.
                     // The medal rows: RACING_CHAMP_<BRONZE|SILVER|GOLD>_<class>[H] [CODE-dev 0xa3c8f0 / 0xa3ce64:
                     // the player's final championship rank 1st / 2nd / 3rd -> medal 3 / 2 / 1, and medal n pays the
-                    // events from BRONZE up (bronze; +silver; +gold), each once. The rank is the placing of the
-                    // last race: the port completes a championship only when every race is won, so it is 1st
-                    // [INF: no championship points table is kept].
+                    // events from BRONZE up (bronze; +silver; +gold), each once.
                     const char *pClass = VehicleClassName( pChampionship->VehicleCategory[0] );
-                    if ( pClass != nullptr && pClass[0] != '\0' && ChampionshipFamily( *pChampionship ) != "cup" ) {
-                        // Rank by the points summed over the championship's races; a race with no opponents
-                        // (time attack, speedtrap) scores 10 for the player and nothing for the others [INF].
-                        std::map<std::string, int32_t> totals;
-                        totals["PLAYER"] = 0;
-                        for ( const std::string &raceName : pChampionship->Challenges ) {
-                            const auto raceFound = profile.ChampRacePoints.find( raceName );
-                            if ( raceFound == profile.ChampRacePoints.end() ) {
-                                totals["PLAYER"] += IsRaceRunnable( raceName ) ? 10 : 0;
-                                continue;
-                            }
-                            for ( const auto &entry : raceFound->second ) {
-                                totals[entry.first] += entry.second;
-                            }
-                        }
-                        int32_t rank = 1;
-                        for ( const auto &entry : totals ) {
-                            if ( entry.first != "PLAYER" && entry.second > totals["PLAYER"] ) {
-                                rank++;
-                            }
-                        }
-                        OTDU_LOG_INFO( "FREERIDE: championship '%s' points: player %d, rank %d\n", pChampionship->Name.c_str(),
-                                       totals["PLAYER"], rank );
+                    if ( pClass != nullptr && pClass[0] != '\0' && !IsCup( *pChampionship ) ) {
+                        const int32_t rank = GetChampionshipPlace( *pChampionship );
+                        OTDU_LOG_INFO( "FREERIDE: championship '%s' rank %d\n", pChampionship->Name.c_str(), rank );
                         const std::string suffix = std::string( pClass ) + ( pChampionship->Order == 2 ? "H" : "" );
                         static const char *const kMedals[3] = { "BRONZE", "SILVER", "GOLD" };
                         const int32_t medal = rank <= 3 ? 4 - rank : 0;
@@ -4521,13 +4601,15 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                             AwardSkillEvent( ( std::string( "RACING_CHAMP_" ) + kMedals[m] + "_" + suffix ).c_str() );
                         }
                     }
-                    if ( ChampionshipFamily( *pChampionship ) == "cup" ) {
+                    if ( IsCup( *pChampionship ) ) { // Hawaii's second one too: its family is "cup_h"
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
                     }
                 }
-                hud.showHint( prize, 6.0f );
-                OTDU_LOG_INFO( "FREERIDE: race %s won, money now $%d\n", test.c_str(), profile.Money );
+                if ( !prize.empty() ) {
+                    hud.showHint( prize, 6.0f );
+                }
+                OTDU_LOG_INFO( "FREERIDE: race %s done, place %d, money now $%d\n", test.c_str(), racePlace, profile.Money );
             }
             // The licence of this test, when it is now complete.
             for ( const LicenseInfo &license : GetLicenses() ) {
@@ -4544,7 +4626,67 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                     AwardSkillEvent( ( "RACING_LICENCE_" + classes ).c_str() );
                 }
             }
+            // The points table as it ends, before a championship off the podium starts over.
+            raceResultInfo.ContestRows = contestRows();
+            if ( bChampReset ) {
+                OTDU_LOG_INFO( "FREERIDE: championship '%s' over off the podium: its races open again\n",
+                               pChampionship->Name.c_str() );
+                ResetChampionship( *pChampionship );
+            }
             SaveProfile( "licence test passed" );
+        }
+        // The pages after the race: place, tables, prize; or why it does not count, with a retry.
+        if ( pRaceChampionship != nullptr && result != LicenseTest::eResult::Abandoned ) {
+            const bool bCounts = result == LicenseTest::eResult::Passed || bChampFinish;
+            RaceResultScreen::Info &info = raceResultInfo;
+            if ( !bCounts ) {
+                info.ContestRows = contestRows();
+            }
+            info.Title = title.empty() ? test : title;
+            info.bCup = IsCup( *pRaceChampionship );
+            info.bFailed = !bCounts && result != LicenseTest::eResult::Beaten;
+            info.Message = LicenseResultText( result );
+            info.bLostCup = !bCounts;
+            info.bCanRetry = !bCounts || bChampWasComplete;
+            info.Place = racePlace;
+            const auto clock = []( float seconds ) {
+                char buffer[24];
+                const int32_t centis = static_cast<int32_t>( Max( 0.0f, seconds ) * 100.0f + 0.5f );
+                snprintf( buffer, sizeof( buffer ), "%02d:%02d.%02d", centis / 6000, ( centis / 100 ) % 60, centis % 100 );
+                return std::string( buffer );
+            };
+            const auto average = []( float speed ) {
+                char buffer[24];
+                snprintf( buffer, sizeof( buffer ), "%.1f %s", SpeedForDisplay( speed * 3.6f ), SpeedUnitLabel() );
+                return std::string( buffer );
+            };
+            const bool bTraps = licenseTest.isSpeedtrap(), bPoints = licenseTest.isSpeed();
+            info.Kind = bTraps ? "speedtrap" : bPoints ? "speed" : RaceModeLetter( test ) == 'T' ? "timeAttack"
+                        : opponents.isEliminator() ? "eliminator" : "race";
+            info.Score = bTraps    ? average( licenseTest.getTrapAverage() )
+                         : bPoints ? std::to_string( static_cast<int64_t>( licenseTest.getPoints() ) )
+                                   : clock( time );
+            const auto best = GetPlayerProfile().PassedTests.find( test );
+            info.Best = bTraps || bPoints ? info.Score : clock( best != GetPlayerProfile().PassedTests.end() ? best->second : time );
+            info.Money = raceMoney > 0 ? "$" + std::to_string( raceMoney ) : "$0";
+            if ( standings.empty() ) {
+                info.RaceRows.push_back( { GetPlayerProfile().Name, setup.Db.ModelName, info.Score, true } );
+            }
+            for ( const RaceOpponents::Standing &standing : standings ) {
+                info.RaceRows.push_back( { standing.bPlayer ? GetPlayerProfile().Name : standing.Name,
+                                           standing.bPlayer ? setup.Db.ModelName : standing.Car,
+                                           bTraps ? average( standing.Average ) : clock( standing.Time ), standing.bPlayer } );
+            }
+            info.ContestIcon = ChampionshipFamily( *pRaceChampionship );
+            const char *pClass = VehicleClassName( pRaceChampionship->VehicleCategory[0] );
+            info.ContestNumber = pClass != nullptr && pClass[0] != '\0' ? std::string( pClass ).substr( 1 ) : "";
+            if ( !bChampWasComplete && IsChampionshipComplete( *pRaceChampionship ) ) {
+                info.RewardMessage = pRaceChampionship->Name + ": " +
+                                     LocStr( 1037, "Well done! You've won this challenge." );
+                info.RewardMoney = "+$" + std::to_string( GetPlayerProfile().Money - moneyBefore );
+            }
+            raceResultRace = test;
+            raceResultDelay = 3.0f;
         }
         // A duel: first place beats the rival and pays RACING_DUEL_<class> [DATA: DBRewardXP; CODE-dev 0x99d6a0 builds
         // "RACING_DUEL_%s"; INF: the cinematics DUEL_WIN_ / C_DUEL_ are not played].
@@ -4561,7 +4703,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             {
                 pActiveDuel = nullptr;
             }
-            if ( pFinished != nullptr && result != LicenseTest::eResult::Abandoned ) {
+            if ( pFinished != nullptr && result != LicenseTest::eResult::Abandoned && !CmdLine::HasArg( "-racetour" ) ) {
                 // The win / lose scene where the car stands (C_DUEL_<class>H_WIN / _LOOSE).
                 const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
                 playDuelScene( *pFinished, result == LicenseTest::eResult::Passed ? "WIN" : "LOOSE", carWorld.getTranslation(),
@@ -4867,6 +5009,104 @@ void GMFreeRide::matchSchoolTrafficSlots() {
             OTDU_LOG_INFO( "FREERIDE: traffic car %zu drives the recording's slot %d (%.1f m from its VEHI)\n", pair.Car, pair.Slot,
                            pair.Distance );
         }
+    }
+}
+
+void GMFreeRide::tickRaceResult( float deltaTime ) {
+    raceResult.tick( deltaTime );
+    const RaceResultScreen::eChoice choice = raceResult.takeChoice();
+    if ( choice == RaceResultScreen::eChoice::None ) {
+        return;
+    }
+    raceResult.close();
+    opponents.stop();
+    opponentsHold = -1.0f;
+    OTDU_LOG_INFO( "FREERIDE: race result of %s: %s\n", raceResultRace.c_str(),
+                   choice == RaceResultScreen::eChoice::Retry  ? "retry"
+                   : choice == RaceResultScreen::eChoice::Next ? "next"
+                                                               : "quit" );
+    if ( choice == RaceResultScreen::eChoice::Retry ) {
+        startLicenseTest( raceResultRace );
+    } else if ( choice == RaceResultScreen::eChoice::Next ) {
+        // The championship's own screen, where the next race is chosen; after the last one, the road.
+        const LicenseInfo *pChampionship = findRaceChampionship( raceResultRace );
+        if ( pChampionship != nullptr && !IsChampionshipComplete( *pChampionship ) ) {
+            openChampionshipScreen( *pChampionship );
+        }
+    }
+}
+
+// -racetour [part of a name] (test): every licence test, championship race and duel of the island one after the other,
+// each started the way its menu starts it; with -licensewarp they are run through their gates to the end. One log line
+// per race says how it ended (tools/race_inventory.py reads them).
+void GMFreeRide::tickRaceTour() {
+    static std::vector<std::string> races;
+    static size_t next = 0;
+    static int32_t frames = 0;
+    if ( ++frames < 120 || licenseTest.isActive() ) {
+        return;
+    }
+    if ( races.empty() ) {
+        const char *pPart = CmdLine::GetArgValue( "-racetour" );
+        const auto add = [&]( const std::string &race ) {
+            if ( pPart == nullptr || pPart[0] == '-' || race.find( pPart ) != std::string::npos ) {
+                races.push_back( race );
+            }
+        };
+        for ( const LicenseInfo &license : GetLicenses() ) {
+            if ( license.Island == ( islandName == "hawai" ? 1 : 0 ) ) {
+                std::for_each( license.Challenges.begin(), license.Challenges.end(), add );
+            }
+        }
+        for ( const DuelSpot &duel : duelSpots ) {
+            add( duel.File );
+        }
+    }
+    licenseResult.close();
+    raceResult.close();
+    raceResultDelay = -1.0f;
+    opponents.stop();
+    opponentsHold = -1.0f;
+    if ( next >= races.size() ) {
+        OTDU_LOG_INFO( "RaceTour: done, %zu race(s)\n", races.size() );
+        pGameInstance->requestExit();
+        return;
+    }
+    const std::string race = races[next++];
+    for ( const DuelSpot &duel : duelSpots ) {
+        if ( duel.File == race ) {
+            startDuel( duel );
+            break;
+        }
+    }
+    if ( !licenseTest.isActive() ) {
+        startLicenseTest( race );
+    }
+    OTDU_LOG_INFO( "RaceTour: %s %s\n", race.c_str(), licenseTest.isActive() ? "started" : "NOT STARTED" );
+}
+
+void GMFreeRide::leaveRace( bool bRestart ) {
+    if ( !licenseTest.isActive() ) {
+        return;
+    }
+    const std::string race = licenseTest.getChallenge().getName();
+    const bool bTest = licenseTest.isSchoolTest();
+    OTDU_LOG_INFO( "FREERIDE: %s %s from the pause menu\n", race.c_str(), bRestart ? "restarted" : "given up" );
+    if ( bRestart ) {
+        const DuelSpot *pDuel = pActiveDuel;
+        opponents.stop();
+        hud.setScoreHud( FreeRideHud::ScoreHud() );
+        if ( pDuel != nullptr ) {
+            startDuel( *pDuel );
+        } else {
+            startLicenseTest( race );
+        }
+        return;
+    }
+    licenseTest.abandon(); // tickLicenseTest takes the HUD, the opponents and the duel down
+    if ( bTest ) {
+        tickLicenseTest( 0.0f );
+        returnToSchool( race );
     }
 }
 
@@ -5453,6 +5693,8 @@ void GMFreeRide::updateRaceGates() {
             if ( gateIndex == 0 ) {
                 // The start line; a circuit's last lap closes on it: the finish.
                 gate.Model = bCircuit && !bStartLine && step == lastStep ? RaceGates::eModel::Finish : RaceGates::eModel::Start;
+            } else if ( licenseTest.isSpeedtrap() && raceGates.hasModel( RaceGates::eModel::Radar ) ) {
+                gate.Model = RaceGates::eModel::Radar;
             } else if ( !course.bRoad && course.Kind == 3 && raceGates.hasModel( RaceGates::eModel::BrakingZone ) ) {
                 gate.Model = RaceGates::eModel::BrakingZone; // the stop-inside target: the red circle with the X (360 captures)
             } else if ( ( !bCircuit && gateIndex == static_cast<int32_t>( courseGates.size() ) - 1 ) ||
@@ -5483,8 +5725,15 @@ void GMFreeRide::updateRaceGates() {
         if ( licenseTest.getStage() == LicenseTest::eStage::Countdown ) {
             pushGate( 0, 0, false, true );
         }
-        pushGate( licenseTest.getSequenceGate( step ), step, true, false );
-        if ( licenseTest.getSequenceGate( step + 1 ) != licenseTest.getSequenceGate( step ) ) {
+        if ( licenseTest.isSpeedtrap() ) {
+            // Any order: every radar that is left.
+            for ( size_t n = step; n <= lastStep; n++ ) {
+                pushGate( licenseTest.getSequenceGate( n ), n, true, false );
+            }
+        } else {
+            pushGate( licenseTest.getSequenceGate( step ), step, true, false );
+        }
+        if ( !licenseTest.isSpeedtrap() && licenseTest.getSequenceGate( step + 1 ) != licenseTest.getSequenceGate( step ) ) {
             pushGate( licenseTest.getSequenceGate( step + 1 ), step + 1, false, false );
         }
         // The stop-inside target (a Kind 3 pad gate) is in the world from the presentation on, like the retail's.
@@ -7481,6 +7730,25 @@ void GMFreeRide::tick( float deltaTime ) {
         tickTestIntro( deltaTime );
         return;
     }
+    // The pages after a championship race: the same, once the field had a moment to come in.
+    if ( raceResult.isOpen() ) {
+        if ( vehicleAudio.isEngineOn() ) {
+            VehicleAudio::Params muted;
+            muted.bEngineOn = false;
+            vehicleAudio.update( muted, deltaTime );
+        }
+        tickRaceResult( deltaTime );
+        return;
+    }
+    if ( raceResultDelay >= 0.0f && !licenseTest.isActive() ) {
+        raceResultDelay -= deltaTime;
+        if ( raceResultDelay < 0.0f ) {
+            hud.setRacePosition( 0, 0 );
+            if ( raceResult.open( raceResultInfo ) ) {
+                return;
+            }
+        }
+    }
     // The licence test result screen (RESULTS.vmf): the world is frozen behind
     // it, like the map; its menu retries, starts the next test or goes back to
     // the school.
@@ -8028,6 +8296,14 @@ void GMFreeRide::tick( float deltaTime ) {
             pauseMenu.close();
             bPendingPhoto = true;
             break;
+        case PauseMenu::eResult::Restart:
+            pauseMenu.close();
+            leaveRace( true );
+            break;
+        case PauseMenu::eResult::QuitRace:
+            pauseMenu.close();
+            leaveRace( false );
+            break;
         case PauseMenu::eResult::Quit:
             pauseMenu.close();
             OTDU_LOG_INFO( "FREERIDE: quit from the pause menu -> LOGIN\n" );
@@ -8124,6 +8400,7 @@ void GMFreeRide::tick( float deltaTime ) {
     }
     if ( state != eState::Outro && state != eState::Wakeup && state != eState::Knock && pauseMenu.isLoaded() &&
          gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        pauseMenu.setRaceMode( licenseTest.isActive(), licenseTest.isActive() && licenseTest.isSchoolTest() );
         pauseMenu.open();
         return;
     }
@@ -8417,7 +8694,14 @@ void GMFreeRide::tick( float deltaTime ) {
             input.Steering = 0.0f;
             input.bHandBrake = false;
         }
-        if ( autoDrive.isActive() && state == eState::Drive ) {
+        if ( autoDrive.isRacing() && licenseTest.getStage() == LicenseTest::eStage::Running && !autoRaceCourse.empty() ) {
+            Vector3f resetPosition;
+            float resetHeading = 0.0f;
+            if ( autoDrive.tickCourse( autoRaceCourse, carWorld, vehicle.getSpeedKmh(), deltaTime, input, resetPosition,
+                                       resetHeading ) ) {
+                teleportTo( resetPosition, resetHeading, true );
+            }
+        } else if ( autoDrive.isActive() && state == eState::Drive ) {
             Vector3f resetPosition;
             float resetHeading = 0.0f;
             if ( autoDrive.tick( mapScreen, carWorld, vehicle.getSpeedKmh(), deltaTime, input, resetPosition,
@@ -8833,8 +9117,12 @@ void GMFreeRide::tick( float deltaTime ) {
                 // forces a full violation.
                 const float witness = traffic.nearestPoliceDistance( carWorld.getTranslation() );
                 const bool bSeen = witness >= 0.0f && witness < 160.0f;
-                police.addViolation( bSeen ? 34.0f : 12.0f );
-                if ( bSeen ) {
+                // Not in a competition: a pursuit (or its help pages) would end the run for the player [INF].
+                const bool bCompetition = licenseTest.isActive();
+                if ( !bCompetition ) {
+                    police.addViolation( bSeen ? 34.0f : 12.0f );
+                }
+                if ( bSeen && !bCompetition ) {
                     // The retail violation feedback (loc 763 'Traffic violation'):
                     // the popup shows for the crashes the police can see; the
                     // chase follows from the meter, not from this popup.
@@ -9816,6 +10104,9 @@ void GMFreeRide::tick( float deltaTime ) {
             if ( ++leaveFrames == 200 ) {
                 returnToSchool( "RSC4T01" );
             }
+        }
+        if ( CmdLine::HasArg( "-racetour" ) ) {
+            tickRaceTour();
         }
         static int32_t licenseFrames = 0;
         if ( const char *pTest = CmdLine::GetArgValue( "-licensetest" ) ) {
@@ -11059,12 +11350,13 @@ void GMFreeRide::draw() {
     // The HUD is hidden while the pause menu is up (retail screenshots
     // docs/images/retail-pause-freeride.webp / retail-options-screen.png: no
     // minimap, gauge or zone badge behind the menu) [DATA].
-    if ( !pauseMenu.isOpen() && !mapScreen.isOpen() && !interior.isActive() && !licenseResult.isOpen() &&
+    if ( !pauseMenu.isOpen() && !mapScreen.isOpen() && !interior.isActive() && !licenseResult.isOpen() && !raceResult.isOpen() &&
          !schoolScreen.isOpen() && !testIntro.isActive() ) {
         hud.draw( renderer, &collision );
     }
     testIntro.draw( renderer, gpFlash != nullptr ? gpFlash->getTitleFont() : nullptr );
     licenseResult.draw( renderer );
+    raceResult.draw( renderer );
     pauseMenu.draw( renderer );
     dealer.draw( renderer );
     clothesMenu.draw( renderer );
@@ -11148,6 +11440,8 @@ void GMFreeRide::exit() {
     pauseMenu.unload();
     mapScreen.unload();
     licenseResult.unload();
+    raceResult.unload();
+    raceResultDelay = -1.0f;
     schoolScreen.unload();
     photoCamera.close();
     // The sticker layer: the canvas back (the catalog's borrowed bank

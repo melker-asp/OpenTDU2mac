@@ -34,7 +34,6 @@ std::string FormatMoney( int32_t value ) {
 void ChampionshipMenu::open( const LicenseInfo &championship ) {
     pChampionship = &championship;
     races.clear();
-    bool bPreviousDone = true;
     for ( const std::string &name : championship.Challenges ) {
         RaceRow row;
         row.Name = name;
@@ -45,9 +44,7 @@ void ChampionshipMenu::open( const LicenseInfo &championship ) {
             row.Target = ( bTimed ? challenge.getTargetMs() : challenge.getLimitMs() ) / 1000.0f;
             row.Laps = challenge.getLaps();
         }
-        row.bOpen = bPreviousDone && IsRaceRunnable( name );
-        // A speed challenge does not hold the next race back (it is not run).
-        bPreviousDone = IsRaceRunnable( name ) ? IsTestPassed( name ) : bPreviousDone;
+        row.bOpen = IsRaceEnterable( championship, name );
         races.push_back( row );
     }
     selected = 0;
@@ -91,12 +88,8 @@ void ChampionshipMenu::tick( float deltaTime ) {
     }
     if ( count > 0 && gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
         const RaceRow &race = races[selected];
-        if ( !IsRaceRunnable( race.Name ) ) {
-            message = "Speed challenges are not available yet";
-            messageTimer = 3.0f;
-            PlayFrontEndCue( "wrong" );
-        } else if ( !race.bOpen ) {
-            message = "Finish the previous race first";
+        if ( !race.bOpen ) {
+            message = IsTestPassed( race.Name ) ? "Already done in this championship" : "Win the previous race first";
             messageTimer = 3.0f;
             PlayFrontEndCue( "wrong" );
         } else {
@@ -135,7 +128,6 @@ void ChampionshipMenu::draw( Renderer2D &renderer ) {
         if ( static_cast<int32_t>( i ) == selected ) {
             renderer.drawRect( Rect2D( x0 + 8.0f, y - 4.0f, w - 16.0f, 50.0f ), Rgba( 130, 70, 20, 255 ) );
         }
-        const bool bRunnable = IsRaceRunnable( race.Name );
         const uint32_t color = race.bOpen ? Rgba( 255, 255, 255 ) : Rgba( 130, 130, 130 );
         char line[200];
         // The titles carry their mode ("Race: Salt marsh challenge") [DATA].
@@ -146,9 +138,7 @@ void ChampionshipMenu::draw( Renderer2D &renderer ) {
         }
         renderer.drawText( pFont, line, x0 + 20.0f, y, 17.0f, color );
         std::string detail;
-        if ( !bRunnable ) {
-            detail = "Not available yet";
-        } else {
+        {
             const bool bTimed = RaceModeLetter( race.Name ) == 'T';
             detail = ( bTimed ? "Target " : "Limit " ) + FormatSeconds( race.Target );
             if ( race.Laps > 1 ) {

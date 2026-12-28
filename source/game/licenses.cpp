@@ -3,6 +3,7 @@
 
 #include "core/xmb.h"
 #include "database/gs_database.h"
+#include "game/freeride/ai_drivers.h"
 #include "game/player_profile.h"
 #include "system/cmd_line.h"
 
@@ -153,20 +154,70 @@ const char *RaceModeName( const std::string &race ) {
     }
 }
 
-bool IsRaceRunnable( const std::string &race ) { return RaceModeLetter( race ) != 'S'; }
+bool IsChampionshipComplete( const LicenseInfo &championship ) { return IsLicenseObtained( championship ); }
 
-bool IsChampionshipComplete( const LicenseInfo &championship ) {
-    bool bAny = false;
-    for ( const std::string &race : championship.Challenges ) {
-        if ( !IsRaceRunnable( race ) ) {
-            continue;
-        }
-        bAny = true;
-        if ( !IsTestPassed( race ) ) {
-            return false;
+bool IsRaceEnterable( const LicenseInfo &championship, const std::string &race ) {
+    if ( IsChampionshipComplete( championship ) ) {
+        return true;
+    }
+    if ( IsTestPassed( race ) ) {
+        return false;
+    }
+    if ( IsCup( championship ) ) {
+        for ( const std::string &other : championship.Challenges ) {
+            if ( other == race ) {
+                break;
+            }
+            if ( !IsTestPassed( other ) ) {
+                return false;
+            }
         }
     }
-    return bAny;
+    return true;
+}
+
+std::vector<ChampionshipRank> GetChampionshipRanking( const LicenseInfo &championship ) {
+    std::vector<ChampionshipRank> ranking{ { "PLAYER", 0 } };
+    for ( const uint64_t bot : championship.Bots ) {
+        if ( const AiDriver *pDriver = bot != 0 ? FindAiDriver( bot ) : nullptr ) {
+            ranking.push_back( { pDriver->Name, 0 } );
+        }
+    }
+    const PlayerProfile &profile = GetPlayerProfile();
+    for ( const std::string &race : championship.Challenges ) {
+        const auto found = profile.ChampRacePoints.find( race );
+        if ( found == profile.ChampRacePoints.end() ) {
+            ranking[0].Points += IsTestPassed( race ) ? 10 : 0;
+            continue;
+        }
+        for ( const auto &[name, points] : found->second ) {
+            for ( ChampionshipRank &rank : ranking ) {
+                rank.Points += rank.Name == name ? points : 0;
+            }
+        }
+    }
+    std::stable_sort( ranking.begin(), ranking.end(),
+                      []( const ChampionshipRank &a, const ChampionshipRank &b ) { return a.Points > b.Points; } );
+    return ranking;
+}
+
+int32_t GetChampionshipPlace( const LicenseInfo &championship ) {
+    int32_t place = 1;
+    for ( const ChampionshipRank &rank : GetChampionshipRanking( championship ) ) {
+        if ( rank.Name == "PLAYER" ) {
+            break;
+        }
+        place++;
+    }
+    return place;
+}
+
+void ResetChampionship( const LicenseInfo &championship ) {
+    PlayerProfile &profile = GetPlayerProfile();
+    for ( const std::string &race : championship.Challenges ) {
+        profile.PassedTests.erase( race );
+        profile.ChampRacePoints.erase( race );
+    }
 }
 
 bool IsChampionshipOpen( const LicenseInfo &championship, std::string *pOutReason ) {

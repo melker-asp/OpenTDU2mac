@@ -64,6 +64,7 @@ struct RenderTarget;
 #include "game/pause_menu.h"
 #include "game/freeride/championship_menu.h"
 #include "game/freeride/license_result_screen.h"
+#include "game/freeride/race_result_screen.h"
 #include "game/freeride/license_test.h"
 #include "game/freeride/school_menu.h"
 #include "game/freeride/school_screen.h"
@@ -314,7 +315,8 @@ private:
     GpsGuidance gps;
     // -gpsdrive x,z[,speed] (test): routes to x,z and moves a virtual car
     // along the route at speed m/s (negative: backwards), so every cue fires.
-    AutoDrive autoDrive; // -autodrive (test aid)
+    AutoDrive autoDrive; // -autodrive / -autorace (test aid)
+    std::vector<Vector3f> autoRaceCourse;
     bool bGpsDrive = false;
     bool bGpsDriveStarted = false;
     Vector3f gpsDriveTarget;
@@ -431,6 +433,14 @@ private:
     // 'success_test' and its racing school menu: Retry, Next test, Quit).
     LicenseResultScreen licenseResult;
     std::string resultTest; // the test the screen is about
+    // The pages after a championship or cup race (place, table, points table, prize), opened a moment after the finish.
+    RaceResultScreen raceResult;
+    RaceResultScreen::Info raceResultInfo;
+    std::string raceResultRace;     // the race they are about
+    float raceResultDelay = -1.0f;  // s until they open, -1: none waits
+    void tickRaceResult( float deltaTime );
+    void leaveRace( bool bRestart ); // the pause menu's restart / give up
+    void tickRaceTour(); // -racetour (test aid)
     void openLicenseResult( const std::string &test, bool bPassed, LicenseTest::eResult result, float time,
                             bool bLicenceNew );
     void tickLicenseResult( float deltaTime );

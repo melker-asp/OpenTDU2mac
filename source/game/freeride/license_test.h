@@ -11,17 +11,27 @@
 // within half its width; crossing it a little outside (within 25 m) misses
 // it and fails [INF: the retail rules are ENC]. The limit is CtDw (fail when
 // it runs out). A time attack / licence test passes at or under the target
-// timG; a race or a speedtrap has no opponents / score in the port and passes when
-// it is finished inside the limit [INF]. Speed challenges are not run.
+// timG; a race passes when it is finished (the game mode ranks it against the
+// opponents). The two scored kinds (docs/re/race_inventory_mac.md 3):
+//   speedtrap ('A'): the radars may be passed in any order ("It's up to you to
+//     figure out which is the best route", DBLoc 2397); each keeps the car's
+//     speed, the score is their average (DBLoc 199) [DATA]. All of them inside
+//     CtDw, or it is lost [DATA 2188 "You have n minutes to pass each radar"].
+//   speed ('S'): no course, one gate (the start). While the car is at or over
+//     the file's activation speed (tras, mm/s) it scores its speed in mm/s per
+//     second, i.e. the millimetres driven [INF: the unit is the file's own and
+//     makes every goal 25-76 % of tras x CtDw]; SPPG points inside CtDw win
+//     [DATA the goal, the minimum speed and the time; DBLoc 2190].
 class LicenseTest {
 public:
     enum class eStage { Idle, Countdown, Running, Finished };
     // Beaten: a race with opponents finished behind the winner (set by the
     // game mode from RaceOpponents' ranking; a race is won in 1st place [INF]).
-    enum class eResult { None, Passed, TooSlow, MissedGate, OutOfTime, Abandoned, Beaten, HitCone, HitCar };
+    enum class eResult { None, Passed, TooSlow, MissedGate, OutOfTime, Abandoned, Beaten, HitCone, HitCar, NoPoints };
 
     bool start( const std::string &challengeName );
-    void tick( float deltaTime, const Vector3f &carPosition );
+    // carSpeed: m/s (the radars and the speed score read it).
+    void tick( float deltaTime, const Vector3f &carPosition, float carSpeed );
     void abandon();
     // The game mode ends the run with a result (a race decided by the
     // opponents: "Beaten" once the field is home).
@@ -35,6 +45,19 @@ public:
     inline void setHold( bool bNewHold ) { bHold = bNewHold; }
     inline eStage getStage() const { return stage; }
     inline bool isActive() const { return stage != eStage::Idle; }
+    inline bool isSpeedtrap() const { return challenge.getMode() == Ig2Challenge::ModeSpeedtrap; }
+    inline bool isSpeed() const { return challenge.getMode() == Ig2Challenge::ModeSpeed; }
+    // Speedtrap: the speed (m/s) of each radar, by sequence step (gate step + 1), -1 while it is not passed.
+    inline const std::vector<float> &getTrapSpeeds() const { return trapSpeeds; }
+    // The average of the radars passed so far (m/s).
+    float getTrapAverage() const;
+    // Speed: the points, the points to reach, the speed (m/s) from which they count, and whether they do now.
+    inline double getPoints() const { return points; }
+    inline double getPointsGoal() const { return static_cast<double>( challenge.getValue( "SPPG", 0 ) ); }
+    inline float getScoringSpeed() const { return static_cast<float>( challenge.getValue( "tras", 0 ) ) / 1000.0f; }
+    inline bool isScoring() const { return bScoring; }
+    // The time left inside CtDw (seconds); -1 when the run has no limit.
+    float getTimeLeft() const;
     inline const Ig2Challenge &getChallenge() const { return challenge; }
     // The start pose (gates[0]): position and heading (radians, forward = (sin, 0, cos)).
     Vector3f getStartPosition() const;
@@ -51,7 +74,8 @@ public:
     // The school penalty (docs/re/licenses_spec.md 12.8): points accrue off the road (EVENTS PENALTY coefficients); the
     // time penalty is points / PtsCntPenaltyLevel0n * PenaltyTimeLevel0n seconds, added to the base time for the final score.
     // The level comes from the file's PeLv, the off-road rule from offR (> 0).
-    inline bool hasPenalty() const { return penaltyLevel > 0 && offRoadPenalty; }
+    // (A time penalty: the two scored kinds have none.)
+    inline bool hasPenalty() const { return penaltyLevel > 0 && offRoadPenalty && !isSpeed() && !isSpeedtrap(); }
     inline int32_t getPenaltyLevel() const { return penaltyLevel; }
     void addPenaltyPoints( float points );
     inline float getPenaltyPoints() const { return penaltyPoints; }
@@ -100,6 +124,8 @@ public:
     // Test hook (-licensepark <step>): jump to a step of the sequence as if
     // the gates before it were passed (no events, no splits).
     void debugSkipTo( size_t newStep );
+    // Test hook (-licenseclock <s>): the race clock.
+    inline void debugSetTime( float seconds ) { time = seconds; }
     // One shot at the end: the result and the time (seconds).
     bool takeResult( eResult &outResult, float &outTime );
 
@@ -110,6 +136,9 @@ private:
     float countdown = 0.0f;
     float time = 0.0f;
     std::vector<size_t> sequence; // gate indices in passing order
+    std::vector<float> trapSpeeds;
+    double points = 0.0;
+    bool bScoring = false;
     size_t step = 0;              // sequence[step] is the next gate
     Vector3f previous;
     bool bHasPrevious = false;
@@ -127,6 +156,7 @@ private:
     std::vector<float> visualHalfWidth; // per gate (0: nothing drawn)
 
     void finish( eResult newResult );
+    void tickSpeedtrap( const Vector3f &carPosition, float carSpeed );
 };
 
 const char *LicenseResultText( LicenseTest::eResult result );

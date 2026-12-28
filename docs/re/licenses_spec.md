@@ -118,9 +118,9 @@ The race modes — the name's last letter, the file's `gmth` and the race's own 
 | letter | `gmth` | files | title prefix | in the port |
 |---|---|---|---|---|
 | T | 0 | 43 | "Time: Old town" | **target time `timG`** (138-286 s) to beat |
-| R | 3 | 85 | "Race: Salt marsh challenge" | finish inside the limit `CtDw` [INF: no opponents yet; `NbIA` 7 = 7 opponents] |
-| A | 1 | 18 | "Speedtrap: Seaport run" | finish inside the limit [INF: the trap score, `SP2R` 45,000-66,650, is not decoded] |
-| S | 10 | 15 | "Speed: Ibiza speedway" | **not run** (one start gate and a points goal `SPPG` 1.1-1.7 M: scoring not decoded) |
+| R | 3 | 85 | "Race: Salt marsh challenge" | a placing against 7 opponents (`opponents_spec.md`) |
+| A | 1 | 18 | "Speedtrap: Seaport run" | the best average over the radars, against 7 opponents (`race_inventory_mac.md` 3) |
+| S | 10 | 15 | "Speed: Ibiza speedway" | `SPPG` points inside `CtDw`, scored above the speed `tras` (`race_inventory_mac.md` 3) |
 
 `lcpi` 0 = a circuit of `nblp` laps (the course closes on its start: first-to-last gate 150-1,100 m against a
 span of 450-2,600 m), 1 = point to point (first-to-last = span) [INF from the geometry; a few circuits end
@@ -133,16 +133,15 @@ far from their start (`CHA4B01R`, `CHA1A08R`)]. A circuit lap is every gate then
   decoded]. A (slow) opens the race list.
 - Unlocks [INF]: the licence of its class (a licence's `_vehiclecategory_1/2`), the high one after the first of
   its class, the cup after every other championship of the island. `-allchamps` opens all.
-- Races run in order with the licence runner (countdown, gates, laps, HUD "gate n / N"); the first win pays
-  `_racemoneyreward`, the last one `_champmoneyreward` too ("<name> complete!"). Best times are saved with the
-  licence tests (`tests_passed`); a championship is complete when its runnable races are won.
+- Races run with the licence runner (countdown, gates, laps, HUD "gate n / N"). Their order, what counts, the prizes
+  and the pages after the race: `race_inventory_mac.md` 3 and 4. Best times are saved with the licence tests
+  (`tests_passed`); a championship is complete when every race is done.
 - Driven in the player's car: the race car (`VMod`) and the class requirement are not applied.
 - Hooks: `-championship <part of the name>` opens a race list, `-licensetest <race>` / `-licensewarp` drive one.
 
 ### Not done
 
-- **Opponents** (`NbIA`, `DBLicense._bot_n` / `_difficulty_bot_n` / `_aggressiveness_bot_n`, `_rival`), so races
-  have no placing; the speedtrap score; the speed mode; the start / podium cinematics
+- The start / podium cinematics
   (`scenarics/cinematics/asphalt/sta_firstintro`, `sta_winloosepodium` ...); the map icons of the championships.
 
 ## 8. The race gates and the race HUD (session 2026-11-04, `win`)

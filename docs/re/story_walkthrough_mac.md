@@ -81,16 +81,16 @@ the goal or use `-autodrive`, `-licensewarp` and `-licenseforce`.
 |---|---|---|---|---|
 | Racing schools | 8 licences (Ibiza A7/A6, B4, C4; Hawaii A5/A4, A3/A2, A1, B3, C3), tests in order `[DATA]` | all tests can be started; best times saved; the desk in the school was not used here | save with RSC4T01..05 passed, `-licensetest RSC4T06 -licenseforce pass`: `licence C4 obtained`, result screen `licence C4 6/6` | works (the pass was forced; not driven) |
 | School first intro | CINE kinds 5 / 6 / 7 `[CODE]` | not played | - | missing, does not stop |
-| Hawaii licences and championships | the same tables `[DATA]` | the same code as Ibiza | not run | not tested |
+| Hawaii licences and championships | the same tables `[DATA]` | the same code as Ibiza | warped through the gates: the licences and the C3 championships ended with a win; B3 only in part, A5 - A1 not run (`race_inventory_mac.md` 2 and 5) | partly tested |
 | Championship opens with its licence | rule not readable `[ENC]` | needs the licence of its class `[INF]` | with C4: `'Championship: Sant Antoni' ... open`, the others `locked - You need the A7 licence` | works |
 | "high" championship | - | needs the first one of its class `[INF]` | `locked - Complete Championship: Sant Antoni first` | works |
-| A race | placing against opponents | `R` races: opponents, only 1st place wins, points per championship; `T` races: the time | `-licensetest CHC4A06T -licensewarp`: `race CHC4A06T won, money now $52000`, then Miami rings (`RIVAL_C4`) | works (warped through the gates, not driven); the standings screen is missing |
-| `S` races (speed) | a speed score | not runnable; the championship completes without them | licenses_spec 5 | works partly, does not stop |
-| `A` races (speedtrap) | a score at the traps | finish inside the time limit | licenses_spec 5, `license_test.h`; not run | works partly |
+| A race | placing against opponents | `R` races: the place gives points, the podium gets the prize; `T` races: the time. Then the pages of RESULTS.vmf: result, table, points, menu | `race_inventory_mac.md` 2-4: one of each driven to the finish (8th of 8, too slow), wins only warped | works |
+| `S` races (speed) | a speed score | points above the file's minimum speed, a goal inside the time | `race_inventory_mac.md` 2-3; wins only with `-licensespeed` | works; the points per second are `[INF]` |
+| `A` races (speedtrap) | a score at the traps | the average over the radars against 7 opponents | `race_inventory_mac.md` 2-3; no whole race driven, wins only warped | works; the opponents' speeds are `[INF]` |
 | Championship intro / podium | CINE kinds 8..0x17, 0x18..0x27 `[CODE]` | not played | - | missing, does not stop |
 | Duel | after the championship of the class | the same; scene, race, reward car | `-duelnow C4 -licenseforce pass`: `C_DUEL_C4H_INTRO`, `race duelc4a result Passed  1st of 2`, `Duel won against Miami Harris`, `C_DUEL_C4H_WIN`, back in the drive | works |
 | Ibiza cup | after every championship | opens when all are complete | with every race passed: `'Cup : Ibiza area 1' ... open`; last race: `championship 'Cup : Ibiza area 1' complete (+$1000000)`, achievement 'King of Ibiza' | works, without its scene C_WIN_CUP_1 |
-| Hawaii cups | two cups, the second is the end of the game | the same rules, `[INF]` | not run | not tested |
+| Hawaii cups | two cups, the second is the end of the game | the same rules, `[INF]` | the first cup's races ended with a win (warped); the second not run | partly tested |
 
 `-duelnow` without `-licenseforce` plays the intro again and again: the flag fires in every new FREERIDE, it is not a
 bug in the game.
@@ -116,8 +116,6 @@ Estimates are for one agent session with testing; all of them need somebody to l
 | First flight: C_FIRST_TAKE_OFF, C_FIRST_LANDED, Marco as passenger | `startHawaiFirstFreeride`, `gm_cine.cpp` | `isl_firstlanded.bnk`, kind 0x29; 0x987f70, 0xadf046 | 0.5 - 1 day |
 | FROG lesson: Todd in the car, his lines, C_INSTALL_FROG | `startFrogTutorial`, `SeatedAvatar` as for Tess and Jane | `estol_b.bnk`; the wait for the voice in 0xadd420 | 0.5 day |
 | School intros, championship intros and podiums | `gm_cine.cpp` kind table | kinds 5..7, 8..0x17, 0x18..0x27; `scenarics/cinematics/{asphalt,dirt,classic}/sta_*` | 1 - 2 days |
-| `S` and `A` race scoring | `license_test.cpp`, HUD | `.ig2` gates; the retail scoring is `[ENC]`, so the rule must be measured in the original | 1 - 2 days |
-| The standings screen after a race | `RaceOpponents`, `RESULTS.vmf` (`quit_rankings`) | opponents_spec 6 | 0.5 - 1 day |
 | Airport from level 10 | `phone_calls.cpp`, the airport spot | HAWAI_CALL rule | 1 - 2 hours, but it closes something that is open today: the owner decides |
 | Online casino modes, clubs | - | casino_spec 8 | large, needs a server |
 

@@ -774,7 +774,15 @@ bool PauseMenu::load() {
         if ( StringCmpI( command.c_str(), "quit" ) == 0 ||
              StringCmpI( command.c_str(), "quitgame" ) == 0 ||
              StringCmpI( command.c_str(), "quitgame_direct" ) == 0 ) {
-            result = eResult::Quit;
+            // stop_test (the race list) says 'quit' too: it leaves the test, not the game.
+            result = player.getVariable( "/:BtValid" ) == "stop_test" ? eResult::QuitRace : eResult::Quit;
+        } else if ( bRaceMode && StringCmpI( command.c_str(), "dbxo" ) == 0 &&
+                    player.getVariable( "/:DgbxCase" ) == "confirm_restart" ) {
+            // The movie asks first; the port has no dialog here, so the choice counts at once [INF].
+            result = eResult::Restart;
+        } else if ( bRaceMode && StringCmpI( command.c_str(), "dbxo" ) == 0 &&
+                    player.getVariable( "/:DgbxCase" ) == "confirm_quit_race" ) {
+            result = eResult::QuitRace;
         } else if ( StringCmpI( command.c_str(), "resume" ) == 0 ||
                     StringCmpI( command.c_str(), "close" ) == 0 ) {
             bInOptions = false;
@@ -913,6 +921,16 @@ void PauseMenu::setEntryEnabled( bool bResume, bool bOptions, bool bQuit ) {
     player.setVariableBool( "/:LockSnapshot", !bEntryEnabled[kEntryPhoto] );
     player.setVariableBool( "/:LockEditor", !bEntryEnabled[kEntryEditor] );
     player.setVariableBool( "/:LockProfiles", !bEntryEnabled[kEntryProfiles] );
+}
+
+void PauseMenu::setRaceMode( bool bRace, bool bTest ) {
+    bRaceMode = bRace;
+    if ( player.isLoaded() ) {
+        player.setVariableNumber( "/:WhatGameMode", bRace ? 2.0 : 1.0 );
+        player.setVariableBool( "/:IsTest", bTest );
+        player.setVariableBool( "/:LockRestart", false );
+        player.setVariable( "/:BtValid", "" );
+    }
 }
 
 void PauseMenu::setCasinoMode( bool bCasino ) {

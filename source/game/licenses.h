@@ -57,10 +57,26 @@ std::string ChampionshipFamily( const LicenseInfo &championship );
 // races' own titles, "Speedtrap: Seaport run", "Speed: Ibiza speedway"].
 char RaceModeLetter( const std::string &race );
 const char *RaceModeName( const std::string &race );
-// Speed challenges are not run (their scoring is not decoded): a
-// championship is complete when its other races are done.
-bool IsRaceRunnable( const std::string &race );
+// A championship is complete when every race of it is done.
 bool IsChampionshipComplete( const LicenseInfo &championship );
+// The rules of the two kinds [DATA: the help texts, DBLoc 6890 / 6891]:
+//   a championship: its races in any order, each one closed again once it is finished until the whole championship is
+//     over; every finish counts (points by place), the prizes go to the top three;
+//   a cup (class 0): its races in order, and only first place opens the next.
+// After it is complete every race can be driven again [INF].
+inline bool IsCup( const LicenseInfo &championship ) { return championship.VehicleCategory[0] == 0; }
+bool IsRaceEnterable( const LicenseInfo &championship, const std::string &race );
+// The points table: every driver of the championship and the player, best first (the player first among equals). A race
+// is ranked by its points (PlayerProfile::ChampRacePoints); one without opponents (time attack, speed) gives the player
+// the ten of a first place and the others nothing [INF].
+struct ChampionshipRank {
+    std::string Name; // "PLAYER" for the player
+    int32_t Points = 0;
+};
+std::vector<ChampionshipRank> GetChampionshipRanking( const LicenseInfo &championship );
+int32_t GetChampionshipPlace( const LicenseInfo &championship );
+// Forgets the championship's results, so it can be driven again (it ended off the podium).
+void ResetChampionship( const LicenseInfo &championship );
 // Open: the licence of its class is obtained, the "high" one (_order 2)
 // needs the first of its class complete, a cup needs every other championship
 // of its island complete [INF]. -allchamps opens them all (tests). The reason

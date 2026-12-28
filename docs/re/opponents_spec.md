@@ -148,8 +148,7 @@ and headlamps), and is removed by the traffic's own despawn rule. Within 30 m th
 
 - **The rest of the draw cost** (2.5 ms for 7 cars): their main and depth-prepass draws. Next lever: the
   number of items per car (rims and tires are separate models, 8 draws per car per pass).
-- `player_before` / `player_after` name rows, the opponents on the minimap, the end-of-race standings
-  screen (`/helpmore` `quit_rankings`, `array_sort`).
-- The duels (`DBEvent _pnj1`, `_duel_low`, `DBRewardCar DUEL_WIN_*`) and the instant challenges (RaceEvents)
-  with opponents; the speedtrap (`A`) races.
+- `player_before` / `player_after` name rows, the opponents on the minimap. (The standings screen and the
+  speedtrap races are done: `race_inventory_mac.md` 3 and 4.)
+- The instant challenges (RaceEvents) with opponents.
 - `DBBot` placement (`_zoneindex`), `_retriesbeforeeasier`, the `.ig2` `IASA..IASJ` AI keys.
