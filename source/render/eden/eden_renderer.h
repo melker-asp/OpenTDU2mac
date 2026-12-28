@@ -569,6 +569,8 @@ private:
     void saveManifest();
     void recordManifest( const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &state, VkRenderPass pass );
     void adoptWarmedPipelines();
+    void submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &state,
+                         VkRenderPass pass, bool bNext );
     struct WarmPool;
     std::unique_ptr<WarmPool> pWarmPool;
     std::mutex warmMutex;
@@ -580,7 +582,13 @@ private:
     bool bManifestDirty = false;
     size_t lastWarmProgramCount = 0;
     uint32_t numWarmSubmitted = 0, numWarmAdopted = 0, numWarmHits = 0;
+    bool bAsyncPipelines = false;
+    uint32_t numAsyncPipelines = 0, numSkippedDraws = 0;
 public:
+    // While set, a draw whose pipeline does not exist yet is left out and the pipeline is built on a worker: the object
+    // shows up a few frames later instead of the whole frame waiting (a Metal pipeline takes 10-300 ms). Only for passes
+    // that are drawn again every frame.
+    void setAsyncPipelines( bool bEnable ) { bAsyncPipelines = bEnable; }
     // Re-creates the manifest pipelines whose programs exist by now on worker threads (cheap when nothing new is built).
     void prewarmPipelines();
 

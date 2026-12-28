@@ -320,9 +320,13 @@ struct EdenRenderer::WarmPool {
             thread.join();
         }
     }
-    void submit( std::function<void()> job ) {
+    void submit( std::function<void()> job, bool bNext = false ) {
         std::lock_guard<std::mutex> lock( Mutex );
-        Queue.push_back( std::move( job ) );
+        if ( bNext ) {
+            Queue.push_front( std::move( job ) );
+        } else {
+            Queue.push_back( std::move( job ) );
+        }
         Pending++;
         Cv.notify_one();
     }
@@ -608,8 +612,9 @@ void EdenRenderer::destroy() {
     }
     saveManifest();
     if ( numWarmSubmitted != 0 ) {
-        OTDU_LOG_INFO( "EdenRenderer: pipeline warm-up: %u submitted, %u adopted, %u used on a first draw\n", numWarmSubmitted,
-                       numWarmAdopted, numWarmHits );
+        OTDU_LOG_INFO( "EdenRenderer: pipeline warm-up: %u submitted, %u adopted, %u used on a first draw; %u first asked for "
+                       "while driving, %u draws left out meanwhile\n",
+                       numWarmSubmitted, numWarmAdopted, numWarmHits, numAsyncPipelines, numSkippedDraws );
     }
     for ( auto &pipeline : pipelines ) {
         pDevice->destroyPipeline( pipeline.second );
@@ -1476,6 +1481,9 @@ void EdenRenderer::adoptWarmedPipelines() {
     }
     for ( auto &result : results ) {
         if ( result.second == VK_NULL_HANDLE ) {
+            if ( bAsyncPipelines ) {
+                pipelines.emplace( result.first, result.second ); // failed (logged): do not ask again every frame
+            }
             continue;
         }
         if ( pipelines.count( result.first ) != 0 ) {
@@ -1525,17 +1533,23 @@ void EdenRenderer::prewarmPipelines() {
         if ( pipelines.count( key ) != 0 || !warmKeys.insert( key ).second ) {
             continue;
         }
-        if ( pWarmPool == nullptr ) {
-            pWarmPool = std::make_unique<WarmPool>( 3 );
-        }
-        numWarmSubmitted++;
-        const PipelineState state = entry.State;
-        pWarmPool->submit( [this, key, mesh, pProgram, state, pass]() {
+        submitPipeline( key, mesh, pProgram, entry.State, pass, false );
+    }
+}
+
+void EdenRenderer::submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram,
+                                   const PipelineState &state, VkRenderPass pass, bool bNext ) {
+    if ( pWarmPool == nullptr ) {
+        pWarmPool = std::make_unique<WarmPool>( 3 );
+    }
+    numWarmSubmitted++;
+    pWarmPool->submit(
+        [this, key, mesh, pProgram, state, pass]() {
             VkPipeline pipeline = createPipeline( mesh, pProgram, state, pass, "warm" );
             std::lock_guard<std::mutex> lock( warmMutex );
             warmed.emplace_back( key, pipeline );
-        } );
-    }
+        },
+        bNext );
 }
 
 EdenRenderer::PipelineKey EdenRenderer::makePipelineKey( VkRenderPass pass, const EdenProgram *pProgram, const EdenMesh &mesh,
@@ -1609,9 +1623,12 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
         lastPipeline = it->second;
         return it->second;
     }
-    // Warmed on the workers (prewarmPipelines)? They are finished or finishing: take them, then look again.
+    // On the workers (prewarmPipelines, or a draw of an earlier frame)? Take what is finished, then look again. Only a
+    // pipeline that is really being built there is worth the wait.
     if ( pWarmPool != nullptr ) {
-        pWarmPool->waitIdle();
+        if ( !bAsyncPipelines && warmKeys.count( fullKey ) != 0 ) {
+            pWarmPool->waitIdle();
+        }
         adoptWarmedPipelines();
         it = pipelines.find( fullKey );
         if ( it != pipelines.end() ) {
@@ -1621,8 +1638,18 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
             return it->second;
         }
     }
-    VkPipeline pipeline = createPipeline( mesh, pProgram, st, currentPass != VK_NULL_HANDLE ? currentPass : pDevice->getRenderPass(),
-                                          material.Name.c_str() );
+    const VkRenderPass buildPass = currentPass != VK_NULL_HANDLE ? currentPass : pDevice->getRenderPass();
+    if ( bAsyncPipelines ) {
+        // Built on a worker; the draw is left out until it is there (setAsyncPipelines).
+        if ( warmKeys.insert( fullKey ).second ) {
+            submitPipeline( fullKey, mesh, pProgram, st, buildPass, true );
+            recordManifest( mesh, pProgram, st, currentPass );
+            numAsyncPipelines++;
+        }
+        numSkippedDraws++;
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipeline = createPipeline( mesh, pProgram, st, buildPass, material.Name.c_str() );
     pipelines[fullKey] = pipeline;
     recordManifest( mesh, pProgram, st, currentPass );
     if ( bLogPassMismatch ) {
