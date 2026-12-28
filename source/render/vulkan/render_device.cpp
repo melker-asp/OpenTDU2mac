@@ -1666,6 +1666,9 @@ void RenderDevice::destroyRenderTarget( RenderTarget *pTarget ) {
     if ( pTarget == nullptr ) {
         return;
     }
+    // A target made this frame still has its first clear in the batch that waits for the end of the frame: send that
+    // first, or the queue gets commands for an image that is gone (a crash in MoltenVK).
+    submitUploadBatch();
     vkDeviceWaitIdle( device );
     for ( uint32_t face = 0; face < 6; face++ ) {
         if ( pTarget->LayerFramebuffers[face] != VK_NULL_HANDLE ) {
