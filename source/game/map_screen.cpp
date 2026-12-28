@@ -3009,6 +3009,7 @@ void MapScreen::loadRoads( const std::string &island ) {
     roadNodeKinds.clear();
     roadLinks.clear();
     roadEdges.clear();
+    targetEdge = -1;
     bAreasBuilt = false;
     pendingEvents.clear();
     roadShapes.clear();
@@ -3676,11 +3677,47 @@ void MapScreen::toggleTarget() {
         return;
     }
     target = roadNodes[best];
+    targetEdge = -1;
     bHasTarget = true;
     computeRoute();
     OTDU_LOG_INFO( "MapScreen: destination %s at (%.0f, %.0f), %.0f m from the cursor, route %.0f m\n",
                    snapSpot >= 0 ? "on a shop" : ( snapRoad >= 0 ? "on a road" : "on the map" ), target.x, target.z,
                    bestDistance, routeLength );
+}
+
+int32_t MapScreen::nearestEdge( const Vector3f &position, float search, size_t &outSegment, float &outAlong,
+                                Vector3f &outPoint ) const {
+    int32_t edge = -1;
+    float bestDistance = search * search;
+    for ( size_t e = 0; e < roadEdges.size(); e++ ) {
+        const std::array<float, 4> &box = edgeBoxes[e];
+        if ( position.x < box[0] - search || position.x > box[2] + search ||
+             position.z < box[1] - search || position.z > box[3] + search ) {
+            continue;
+        }
+        const std::vector<Vector3f> &shape = roadShapes[e];
+        float walked = 0.0f;
+        for ( size_t k = 0; k + 1 < shape.size(); k++ ) {
+            const Vector3f &a = shape[k];
+            const Vector3f &b = shape[k + 1];
+            const float abx = b.x - a.x, abz = b.z - a.z;
+            const float lengthSquared = abx * abx + abz * abz;
+            float t = lengthSquared > 0.0001f ? ( ( position.x - a.x ) * abx + ( position.z - a.z ) * abz ) / lengthSquared : 0.0f;
+            t = Clamp( t, 0.0f, 1.0f );
+            const float dx = position.x - ( a.x + abx * t ), dz = position.z - ( a.z + abz * t );
+            const float d = dx * dx + dz * dz;
+            const float segmentLength = std::sqrt( lengthSquared );
+            if ( d < bestDistance ) {
+                bestDistance = d;
+                edge = static_cast<int32_t>( e );
+                outSegment = k;
+                outAlong = walked + t * segmentLength;
+                outPoint = Vector3f( a.x + abx * t, a.y + ( b.y - a.y ) * t, a.z + abz * t );
+            }
+            walked += segmentLength;
+        }
+    }
+    return edge;
 }
 
 void MapScreen::computeRoute() {
@@ -3706,7 +3743,7 @@ void MapScreen::computeRoute() {
         }
         return best;
     };
-    const int32_t to = nearest( target );
+    int32_t to = targetEdge >= 0 ? roadEdges[targetEdge].first : nearest( target );
     if ( to < 0 ) {
         return;
     }
@@ -3718,38 +3755,7 @@ void MapScreen::computeRoute() {
     size_t startSegment = 0;
     float startAlong = 0.0f;
     Vector3f startPoint = playerPosition;
-    {
-        constexpr float kSearch = 400.0f;
-        float bestDistance = kSearch * kSearch;
-        for ( size_t e = 0; e < roadEdges.size(); e++ ) {
-            const std::array<float, 4> &box = edgeBoxes[e];
-            if ( playerPosition.x < box[0] - kSearch || playerPosition.x > box[2] + kSearch ||
-                 playerPosition.z < box[1] - kSearch || playerPosition.z > box[3] + kSearch ) {
-                continue;
-            }
-            const std::vector<Vector3f> &shape = roadShapes[e];
-            float walked = 0.0f;
-            for ( size_t k = 0; k + 1 < shape.size(); k++ ) {
-                const Vector3f &a = shape[k];
-                const Vector3f &b = shape[k + 1];
-                const float abx = b.x - a.x, abz = b.z - a.z;
-                const float lengthSquared = abx * abx + abz * abz;
-                float t = lengthSquared > 0.0001f ? ( ( playerPosition.x - a.x ) * abx + ( playerPosition.z - a.z ) * abz ) / lengthSquared : 0.0f;
-                t = Clamp( t, 0.0f, 1.0f );
-                const float dx = playerPosition.x - ( a.x + abx * t ), dz = playerPosition.z - ( a.z + abz * t );
-                const float d = dx * dx + dz * dz;
-                const float segmentLength = std::sqrt( lengthSquared );
-                if ( d < bestDistance ) {
-                    bestDistance = d;
-                    startEdge = static_cast<int32_t>( e );
-                    startSegment = k;
-                    startAlong = walked + t * segmentLength;
-                    startPoint = Vector3f( a.x + abx * t, a.y + ( b.y - a.y ) * t, a.z + abz * t );
-                }
-                walked += segmentLength;
-            }
-        }
-    }
+    startEdge = nearestEdge( playerPosition, 400.0f, startSegment, startAlong, startPoint );
     const int32_t from = startEdge < 0 ? nearest( playerPosition ) : -1;
     if ( startEdge < 0 && from < 0 ) {
         return;
@@ -3778,7 +3784,8 @@ void MapScreen::computeRoute() {
         if ( top.first > dist[top.second] ) {
             continue;
         }
-        if ( top.second == to ) {
+        if ( targetEdge < 0 ? top.second == to
+                            : top.first >= Max( dist[roadEdges[targetEdge].first], dist[roadEdges[targetEdge].second] ) ) {
             break;
         }
         for ( const auto &link : roadLinks[top.second] ) {
@@ -3790,10 +3797,25 @@ void MapScreen::computeRoute() {
             }
         }
     }
+    // A target on a link: over the end that makes the shorter way.
+    if ( targetEdge >= 0 ) {
+        const int32_t a = roadEdges[targetEdge].first, b = roadEdges[targetEdge].second;
+        to = dist[b] + Max( 0.0f, edgeLengths[targetEdge] - targetAlong ) < dist[a] + targetAlong ? b : a;
+    }
     std::vector<Vector3f> path;
     std::vector<std::pair<size_t, int32_t>> nodeAt; // (index in path, road node) of the junctions passed
     path.push_back( Vector3f( playerPosition.x, 0.0f, playerPosition.z ) );
-    if ( dist[to] < 1e29f ) {
+    if ( targetEdge >= 0 && targetEdge == startEdge ) {
+        // Both on the same link: straight along it.
+        const std::vector<Vector3f> &shape = roadShapes[startEdge];
+        path.push_back( startPoint );
+        for ( size_t k = startSegment + 1; k <= targetSegment; k++ ) {
+            path.push_back( shape[k] );
+        }
+        for ( size_t k = startSegment; k > targetSegment; k-- ) {
+            path.push_back( shape[k] );
+        }
+    } else if ( dist[to] < 1e29f ) {
         std::vector<int32_t> nodes;
         for ( int32_t node = to; node >= 0; node = previous[node] ) {
             nodes.push_back( node );
@@ -3833,6 +3855,20 @@ void MapScreen::computeRoute() {
             }
             if ( i + 2 < nodes.size() ) {
                 nodeAt.emplace_back( path.size() - 1, nodes[i + 1] );
+            }
+        }
+        if ( targetEdge >= 0 ) {
+            // The last part, from the junction along the target's link.
+            if ( nodes.size() > 1 ) {
+                nodeAt.emplace_back( path.size() - 1, nodes.back() );
+            }
+            const std::vector<Vector3f> &shape = roadShapes[targetEdge];
+            if ( to == roadEdges[targetEdge].first ) {
+                path.insert( path.end(), shape.begin() + 1, shape.begin() + 1 + static_cast<ptrdiff_t>( targetSegment ) );
+            } else {
+                for ( size_t k = shape.size() - 1; k-- > targetSegment + 1; ) {
+                    path.push_back( shape[k] );
+                }
             }
         }
     }
@@ -4033,6 +4069,26 @@ void MapScreen::setTarget( const Vector3f &position ) {
         return;
     }
     target = roadNodes[best];
+    targetEdge = -1;
+    // The junction can be hundreds of metres from the place (Jane's finish gate): the route then ends on the road
+    // beside it [INF: the retail GPS end is in the encrypted band].
+    const float nodeDistance = std::sqrt( bestDistance );
+    size_t segment = 0;
+    float along = 0.0f;
+    Vector3f point;
+    const int32_t edge = nearestEdge( position, 200.0f, segment, along, point );
+    if ( edge >= 0 ) {
+        const float dx = point.x - position.x, dz = point.z - position.z;
+        const float edgeDistance = std::sqrt( dx * dx + dz * dz );
+        if ( edgeDistance + 20.0f < nodeDistance ) {
+            target = Vector3f( point.x, 0.0f, point.z );
+            targetEdge = edge;
+            targetSegment = segment;
+            targetAlong = along;
+        }
+        OTDU_LOG_INFO( "MapScreen: target (%.0f, %.0f): nearest junction %.0f m, nearest road %.0f m\n", position.x, position.z,
+                       nodeDistance, edgeDistance );
+    }
     bHasTarget = true;
     computeRoute();
 }
