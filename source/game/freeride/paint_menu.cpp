@@ -3,6 +3,7 @@
 
 #include "audio/frontend_audio.h"
 #include "flash/gs_flash.h"
+#include "game/key_hint.h"
 #include "game/player_profile.h"
 #include "input/gs_input.h"
 #include "render/renderer_2d.h"
@@ -504,7 +505,7 @@ void PaintMenu::drawStickers( Renderer2D &renderer, float x0, float y0, float w,
             }
         }
         y += ( ( count + kGridColumns - 1 ) / kGridColumns ) * ( cell + 10.0f ) + 6.0f;
-        renderer.drawText( pFont, "A: place it on the car      B: back", x0 + pad, y, textSize - 2.0f,
+        renderer.drawText( pFont, KeyHint( "A: place it on the car      B: back", "Enter: place it on the car      Esc: back" ), x0 + pad, y, textSize - 2.0f,
                            Rgba( 210, 210, 210 ) );
         break;
     }
@@ -514,9 +515,15 @@ void PaintMenu::drawStickers( Renderer2D &renderer, float x0, float y0, float w,
         renderer.drawRect( Rect2D( x0, stripY, w, 96.0f ), Rgba( 12, 16, 22, 215 ) );
         renderer.drawText( pFont, "Place the sticker (it is on the car now)", x0 + pad, stripY + 10.0f, textSize,
                            Rgba( 255, 220, 120 ) );
-        renderer.drawText( pFont, "D-pad/Arrows: move    numpad 4/6 (pad D-pad < >): size    8/2 (^ v): turn",
+        renderer.drawText( pFont, KeyHint( "D-pad: move, size and turn",
+#if defined( __APPLE__ )
+                                    "Arrows: move    J / L: size    I / K: turn"
+#else
+                                    "Arrows: move    numpad 4 / 6: size    8 / 2: turn"
+#endif
+                                    ),
                            x0 + pad, stripY + 38.0f, textSize - 2.0f, Rgba( 210, 210, 210 ) );
-        renderer.drawText( pFont, "X: colour    A: stick it    B: cancel", x0 + pad, stripY + 62.0f, textSize - 2.0f,
+        renderer.drawText( pFont, KeyHint( "X: colour    A: stick it    B: cancel", "X: colour    Enter: stick it    Backspace: cancel" ), x0 + pad, stripY + 62.0f, textSize - 2.0f,
                            Rgba( 210, 210, 210 ) );
         if ( messageTimer > 0.0f ) {
             renderer.drawText( pFont, message.c_str(), x0 + w * 0.5f, stripY - 30.0f, textSize, Rgba( 255, 210, 80 ),
@@ -549,7 +556,7 @@ void PaintMenu::drawStickers( Renderer2D &renderer, float x0, float y0, float w,
                 y += 34.0f;
             }
         }
-        renderer.drawText( pFont, "A: move it    Y: remove    B: packs", x0 + pad, y0 + h - 60.0f, textSize - 2.0f,
+        renderer.drawText( pFont, KeyHint( "A: move it    Y: remove    B: packs", "Enter: move it    Y: remove    Backspace: packs" ), x0 + pad, y0 + h - 60.0f, textSize - 2.0f,
                            Rgba( 210, 210, 210 ) );
         break;
     }
