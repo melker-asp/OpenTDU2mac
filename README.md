@@ -17,8 +17,9 @@ The project is built on the structure of
 re-implementation). It uses the same conventions: `GS*` game services, `GM*` game modes, original file formats
 read as they are, the Jolt physics library, and D3D9 → SPIR-V shader translation through DXVK's DXSO compiler.
 
-The original game is **not** included. OpenTDU2 reads the *unpacked* files of a legal copy (`Euro/Bnk`,
-`Euro/Shaders`, ...: the layout used by the TDU2 Universal Launcher, not the `.big` archives).
+The original game is **not** included. OpenTDU2 reads the files of a legal copy: the *unpacked* layout used by the
+TDU2 Universal Launcher (`Euro/Bnk`, `Euro/Shaders`, ...), or the retail `bigfile_EU_*.big` archives as Steam installs
+them (new: only the title screen has been checked that way, and the radio songs and some map pictures are missing).
 
 Everything is read from the game files or from the **readable** code of `TestDrive2.exe`. About 3 MB of the
 executable is encrypted by SecuROM; that part is never decrypted or bypassed. When a behaviour lives only there,
@@ -31,7 +32,7 @@ OpenTDU2 is an **unofficial fan project**, maintained non-commercially. It is no
 connected to Nacon / Bigben, Eden Games, Atari or any other rights holder of *Test Drive Unlimited 2*. All
 trademarks and copyrights belong to their respective owners and are used here for identification only.
 
-* **No game data is distributed** — not in this repository, not in any release. The port reads the unpacked files
+* **No game data is distributed** — not in this repository, not in any release. The port reads the files
   of a copy you must already own; it is not a replacement for the game.
 * **No DRM circumvention** — the SecuROM-encrypted part of `TestDrive2.exe` is never decrypted, extracted or
   bypassed, and no code or tool here enables it.
@@ -148,6 +149,7 @@ repository, a `TestDrive2` folder next to them, `~/TestDrive2`) and passes any o
 | Option | Effect |
 |---|---|
 | `-game <folder>` | game root folder (the one that contains `Euro/`) |
+| `-nobigfiles` | ignore the `.big` archives of the game folder, read loose files only |
 | `-lang fr` | text language (`db_<lang>.cpr`); default: system language |
 | `-w`, `-fullscreen`, `-width N`, `-height N`, `-novsync` | video (otherwise `SystemPC.cpr`) |
 | `-gm <mode>` / `-intro` | start in a game mode: `LOGIN`, `AVATAR_CHOICE`, `FIRST_WM`, `FREERIDE`, `CASINO`, `WORLD_VIEWER` (tool), `SCENE_EDITOR` (tool) |
@@ -425,6 +427,7 @@ docs/            file formats (docs/formats.md) and reverse-engineering notes (d
 Tools:
 
 ```sh
+./build/bin/otdu2_big_tool find    "/path/to/Test Drive Unlimited 2" euro/bnk/vehicules/high/agera.bnk
 ./build/bin/otdu2_big_tool verify  "/path/to/Test Drive Unlimited 2/bigfile_EU_1.big"
 ./build/bin/otdu2_big_tool extract "/path/to/Test Drive Unlimited 2/bigfile_EU_5.big" out/ -only euro/bnk/vehicules/high/agera.bnk
 ./build/bin/otdu2_bnk_tool list    Euro/Bnk/Vehicules/High/california.bnk

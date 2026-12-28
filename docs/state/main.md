@@ -4,6 +4,32 @@ One directory, one repo, one agent at a time (`WORKSPACES.md`): **every agent
 appends its entry at the top of this file**, newest first, in the
 
 
+## Session 2026-12-28 (second), the game reads the bigfiles (`mac/arkiv-i-motorn`, fork melker-asp)
+
+Task: let the game read the retail Steam archives directly, so no unpacked copy is needed.
+
+### What changed
+- `source/filesystem/gs_file.{h,cpp}` - `mountArchives` opens every `.map` / `.big` pair of the game root; `locate` is
+  now the one place that decides where a path is read from: mods, mod packages, loose file, archive. `fileExists`, both
+  `loadFile` and the prefetch thread go through it. New `describeSource`, new flag `-nobigfiles`.
+- The prefetch thread opened files by their lowercased cache key; it opens the real path now. That only matters on a
+  case sensitive disk (Linux, Android), where those reads failed and fell back to the main thread. By reading, not run.
+- `otdu2_big_tool find <game folder> <path> ...` - prints where the game reads a path from, through `GSFile` itself.
+
+### Verified (macOS, Apple M2)
+- `opentdu2 -game "<Steam>/Test Drive Unlimited 2" -nopad -autoplay "700:shot=_t.ppm" -exitframe 720`: 5 archives,
+  10,659 files; the title screen draws with its 3D scene; database 279 cars, 6,719 strings; exit 0. Before the change
+  the same run had no database, no movies and no title scene. The Steam folder was not modified.
+- `test_big_tool.py`: 27 of 27, also with ASan + UBSan and with TSan. It covers the order of the layers, several
+  archives, a damaged archive and an entry outside its archive.
+- `find` on 297 known names: all found, and the three ways to load a file give the same bytes.
+
+### Not done / next
+- `listFolder` / `resolvePath` do not see the archives (hashes, no names): list in `docs/re/bigfile_spec.md`. Start with
+  `RadioPlayer::load` in `source/audio/radio_player.cpp`.
+- Free ride from the archives, and any build on Windows / Linux / Android: not run.
+- The first start took 15 s on one frame while the shaders were translated; the second start 0.2 s.
+
 ## Session 2026-12-28, macOS build + the retail bigfiles (`mac/bygge`, `mac/big-arkiv`, fork melker-asp)
 
 Task: make the port build and start on an Apple M2 (8 GB, macOS 27.2, Apple clang 21), and start on a reader for

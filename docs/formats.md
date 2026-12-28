@@ -11,7 +11,8 @@ slots (`GetIdentifier64bit` in `shared.h`). Names of 8 characters or less are re
 
 ## BIG + MAP (bigfiles)
 
-The retail archives that hold the banks: `docs/re/bigfile_spec.md`. The game itself still needs the unpacked layout.
+The retail archives that hold the banks: `docs/re/bigfile_spec.md`. The game reads them
+directly (`GSFile::mountArchives`) when there is no loose file with the same path.
 
 ## BNK (banks)
 

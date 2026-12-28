@@ -61,3 +61,21 @@ entry's size in its header (+0x18). The count of recognised banks / XMB files sh
 | `bigfile_EU_3` | 1,462 | 1,462 | 0 | OK |
 | `bigfile_EU_4` | 1,717 | 1,679 | 0 | OK |
 | `bigfile_EU_5` | 752 | 752 | 0 | OK |
+
+## In the game
+
+`GSFile` (`source/filesystem/gs_file.*`) mounts every `.map` / `.big` pair of the game root at start. The order for a
+path is: `<mods>`, the enabled mod packages, the loose game file, then the archives. The archives are only read.
+Archive names are searched from the last to the first, so an update archive (`TDU2v*`) would win over `bigfile_*`
+`[INF]`; the five Steam archives share no entry `[DATA]`. A damaged or unsupported archive is left out with a
+warning. `-nobigfiles` ignores them all.
+
+    otdu2_big_tool find <game folder> <game path> ... [-mods <folder>]
+
+prints where the game reads a path from.
+
+**Limit:** the archives hold hashes, not names, so `listFolder` and `resolvePath` only see loose files. The shaders are
+loose in the Steam version, so the renderer is not affected. These callers are, and still need a list of names:
+the radio songs (`source/audio/radio_player.cpp`, `RadioPlayer::load`), the shop pictures of the map
+(`source/game/map_screen.cpp`, `mapscreens/spots`), the interiors of the scene editor
+(`source/game/scene_editor/scene_interior.cpp`), the asset and UI viewers and `-dumpflashart all`.
