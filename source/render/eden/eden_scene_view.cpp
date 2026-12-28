@@ -1577,6 +1577,7 @@ void EdenSceneView::renderOffscreen() {
 
     updateLightmapMaterials();
     updateNeons();
+    world.updateLampBeams( pWeather );
 
     // Occlusion culling: the newest depth grid usable from this camera
     // (eden_occlusion.h). Not in the map view (its camera jumps by zoom levels).

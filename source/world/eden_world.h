@@ -148,6 +148,8 @@ public:
     // only at night (the weather hour rule of the car lights; -lampday keeps
     // them always on). Default off = lamps dark until a game mode says night.
     void setNightLights( bool bNight ) { bNightLights = bNight; }
+    // The light cones under the lamps: the weather's outside_lightbeam_intensity, call once per frame.
+    void updateLampBeams( const struct WeatherPreset *pWeather );
 
     static SectorId getSectorAt( const Vector3f &position );
     static Vector3f getSectorOrigin( const SectorId &id );
@@ -522,6 +524,8 @@ private:
     // Neon set materials of the shared models (library, actors): written in
     // place (the parameter is the same for every instance).
     std::vector<EdenMaterial *> sharedNeonMaterials;
+    std::vector<EdenMaterial *> lampBeamMaterials; // the library's TD_Sprite materials
+    float lampBeamIntensity = 1.0f;
     // Blinking materials drawn by a library node / an actor model (cache).
     std::unordered_map<int32_t, std::vector<const EdenMaterial *>> libraryNodeBlinks;
     std::unordered_map<int32_t, std::vector<const EdenMaterial *>> actorModelBlinks;

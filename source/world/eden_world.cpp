@@ -39,6 +39,7 @@ constexpr uint8_t kSamplerLinearClampUV = 5 + 3 * 2 + 2;
 constexpr uint64_t kGroundShaderSet = 0xb0f1234b0f123473ull;
 constexpr uint64_t kGroundHMShaderSet = 0xa0a0a1a1a2a2a3a3ull;
 constexpr uint64_t kRoadShaderSet = 0xc8ad93c95455291bull;
+constexpr uint64_t kSpriteShaderSet = 0xfcdaa96bdeadbeefull; // TD_Sprite
 // The architecture family (the material census, BuildRoadIndex -loggrass):
 // village models, walls, tracts, ruins ('Village_Bandero', 'SF_Wall_Stone',
 // 'FU_TractA'...). The village streets / plazas are up-facing geometry in
@@ -827,6 +828,16 @@ bool EdenWorld::initialize( EdenRenderer &renderer, const char *pIsland ) {
                 }
             }
             applyVisibility( libraryModel );
+            // The light cones under the street lamps (FX_SHAFT) are TD_Sprite materials of the lamp models. The model
+            // instance setup (0x98ac80) sets mat+0x335 on every TD_Sprite [CODE] = switch 37, which selects the
+            // permutation with __Instance_Color (rgb * w, w) - updateLampBeams writes it (night_lighting_spec 5).
+            for ( EdenMaterial &material : libraryModel.getMaterials() ) {
+                if ( material.ShaderSetGUID == kSpriteShaderSet ) {
+                    material.Spec[37] = 1;
+                    renderer.updateProgram( material );
+                    lampBeamMaterials.push_back( &material );
+                }
+            }
             // The library materials are shared by every instance: the neon
             // set value is written in place (neon_spec 2).
             if ( !CmdLine::HasArg( "-noworldneons" ) ) {
@@ -1282,6 +1293,18 @@ const std::vector<const EdenMaterial *> &EdenWorld::getInstanceBlinkMaterials( u
     return list;
 }
 
+void EdenWorld::updateLampBeams( const WeatherPreset *pWeather ) {
+    // outside_lightbeam_intensity [DATA game_weathers.xmb]: Ibiza 1.3 at night and 0 on a clear day, casino 0.35 at
+    // night. FUN_009871c0 reads it for the .pmi instances [CODE]; that it ends up in the instance colour's w is [INF]
+    // (the submit is encrypted). Without a weather or the key the cones keep their own brightness.
+    static const bool bLampDay = CmdLine::HasArg( "-lampday" );
+    const float intensity = pWeather != nullptr ? pWeather->getFloat( "outside_lightbeam_intensity", 1.0f ) : 1.0f;
+    lampBeamIntensity = bLampDay ? Max( intensity, 1.0f ) : intensity;
+    for ( EdenMaterial *pMaterial : lampBeamMaterials ) {
+        pMaterial->StageConstants[0]["__Instance_Color"] = { Vector4f( 1.0f, 1.0f, 1.0f, lampBeamIntensity ) };
+    }
+}
+
 void EdenWorld::updateNeons( const WeatherPreset *pWeather, float deltaTime ) {
     static const bool bDisabled = CmdLine::HasArg( "-noworldneons" ); // no world neon registration / update
     if ( bDisabled ) {
@@ -1564,6 +1587,9 @@ void EdenWorld::drawInstances( EdenRenderer &renderer, Sector &sector, const Vec
                 if ( !bNightLights && material.ShaderSetGUID == kLampShaderSet ) {
                     continue;
                 }
+                if ( lampBeamIntensity <= 0.0f && material.ShaderSetGUID == kSpriteShaderSet ) {
+                    continue; // the lamps' light cones by day (updateLampBeams)
+                }
                 if ( !items[item].ImpostorIndices.empty() ) {
                     // -logimpostors: the impostor card against the node's LOD0
                     // bounds (is the card the tree's size?), once per node.
@@ -1659,6 +1685,11 @@ void EdenWorld::destroy() {
     sectors.clear();
     areas.clear();
     failedSectors.clear();
+    // These point into the library / actor materials freed below (an island change loads the next world into this object).
+    sharedNeonMaterials.clear();
+    lampBeamMaterials.clear();
+    libraryNodeBlinks.clear();
+    actorModelBlinks.clear();
     libraryModel.destroy();
     libraryNodes.clear();
     signFaces.destroy();

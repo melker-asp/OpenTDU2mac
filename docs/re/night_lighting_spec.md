@@ -140,8 +140,17 @@ TD_Lamp [SHADER] (vs_0): `colour = __Instance_Color.rgb · __Material_Emissive �
 ## 5. Other night values [CODE, partial]
 
 - `outside_lightbeam_intensity` (0xe93d5131 / f3d8cbf1): read in FUN_009871c0 (sector .pmi cell draw) and multiplied
-  by DAT_01367c0c (no readable writer), passed to the [ENC] instance submit functions (0x4dfa00 / 0x4dfa80): the
-  TD_LightBeam light cones of the .pmi instances [INF]. Not implemented.
+  by DAT_01367c0c (no readable writer), passed to the [ENC] instance submit functions (0x4dfa00 / 0x4dfa80).
+  The light cones under the street lamps are the **TD_Sprite** materials of the library lamp models (`FX_SHAFT`,
+  `FX_SHAFT#1`), not TD_LightBeam: no library has a TD_LightBeam material, only the shared weather effects bank does
+  (`lightbeam_std` / `lightbeam_rt`) [DATA: all five archives searched for the shader set guid].
+  `0x98ac80` flags TD_Lamp and TD_Sprite instances alike and sets mat+0x335 on a TD_Sprite [CODE, pmi_spec 2.1]; that
+  is switch 37, and with it the permutation hash of `FX_SHAFT#1` goes from vs 52 / ps 6 to vs 64 / ps 18 =
+  texture x (`__Instance_Color.rgb` x w, w) [SHADER]. So w = `outside_lightbeam_intensity` [INF: the submit is
+  encrypted]; rgb = 1 (the instance colour is 0xffffffff [CODE]).
+  Values [DATA], clear weather: Ibiza 1.3 from 21:35 / 22:00 to 05:46, 0 from 06:00 to 21:30 (0.6 .. 1.3 in the cloudy
+  and rainy sets at 06:00, 08:00 and from 18:00); casino 0.35 at night, 0 by day.
+  Implemented: `EdenWorld::updateLampBeams` (called by the scene view every frame); 0 = the cones are not drawn.
 - `impostor_ambient` (0x919d8ea8 / a69d999c): FUN_00d769e0 → renderer +0x45c0 (TD_Impostor) and FUN_00981600.
   Not part of this work.
 
@@ -165,7 +174,7 @@ TD_Lamp [SHADER] (vs_0): `colour = __Instance_Color.rgb · __Material_Emissive �
   sector off on the odd sector rows (lamp pools in the wrong place, e.g. the spawn EPH_L3DI pavement unlit).
   `OTDU_GROUND_LOG=1` logs the TD_Ground instances per list.
 - Already present before this work: NIGHTLMAP of spot exteriors / interiors, neon set + blink (`neon_spec.md`).
-- Not done: §4 dynamic street lamp lights, §5 light beams, the car headlights.
+- Not done: §4 dynamic street lamp lights, the car headlights.
 
 Screenshots (World Viewer, Ibiza town 21962, 11, 23675, yaw -169, `-noexteriors`): before
 `scratchpad/rainnight/base_night22.png` (22:00, no street light map, no windows), after `night22.png`.
