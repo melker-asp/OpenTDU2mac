@@ -394,8 +394,10 @@ void GMFirstWalkMode::onCinematicEnd( const std::string &name ) {
     } else if ( name == "C_OUTRO" ) {
         // End of C_OUTRO -> story step 2 "First Freeride" (FUN_00b10da0 case
         // 3: profile+0x58 = 2, fade_freeride.bnk, C_FIRST_OUTRO, mode 1
-        // FREERIDE).
-        GetPlayerProfile().StoryStep = 2;
+        // FREERIDE). FREERIDE's enter writes the step itself: it pays the
+        // story's start money when it raises it, so the step must still be 1
+        // here (with 2 the money never came and the used car dealer of step 7
+        // could not be left).
         OTDU_LOG_INFO( "FIRST_WM: end of the garage, story step 2 (FREERIDE)\n" );
         state = eState::Done;
         if ( !bFreeRideRequested ) {

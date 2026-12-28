@@ -353,11 +353,13 @@ void GMCine::onCinematicEnd() {
             OTDU_LOG_INFO( "CINE: end of %s -> story step 7 'Used Car Dealer' (SHOP)\n", cinematicName.c_str() );
             pGameInstance->setNextGameMode( eGameMode::GM_Shop );
         } else if ( pKind != nullptr && pKind->Id == 0x2b ) {
-            // Step 13 "Igloo First Intro" (the last row of FUN_00b10da0's step
-            // table, tess_garage_spec 1.2): what the retail plays after it is
-            // not in readable code [ENC]. [INF] the drive resumes on the
-            // scene's island where the scene left the car, as the car wash
-            // hands back (a plain drive, StoryStep stays 13).
+            // Step 13 "Igloo First Intro": the story callback's table (0xadd080
+            // in the Steam exe) sends 13 to 11 "Done" [CODE]. The retail goes on
+            // inside the house; here the drive resumes at its entrance [INF].
+            if ( profile.StoryStep == 13 ) {
+                profile.StoryStep = 11;
+                SaveProfile( "story step 11" );
+            }
             request = CineRequest();
             StoryHandoff &handoff = GetStoryHandoff();
             handoff = StoryHandoff();

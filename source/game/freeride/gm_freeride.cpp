@@ -147,7 +147,9 @@ bool FindSpotEntranceById( const std::string &island, uint64_t id, Vector3f &out
 // grant must survive the session, not only live in memory).
 bool ApplyStoryGrants() {
     PlayerProfile &profile = GetPlayerProfile();
-    if ( profile.StoryStep >= 10 && GrantHouse( "EPH_L0C_1254I", true ) ) {
+    // Once: an owned caravan must not take the home back from a house chosen later (the Hawai one, 12).
+    if ( profile.StoryStep >= 10 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0C_1254I" ) ) &&
+         GrantHouse( "EPH_L0C_1254I", true ) ) {
         SaveProfile( "story step 10: the caravan as home" );
         return true;
     }
@@ -2344,25 +2346,15 @@ void GMFreeRide::startDriving() {
         startJaneMission( true ); // -janequest: warp to the start gate and begin the Jane event now
     } else if ( GetPlayerProfile().StoryStep == 4 && islandName == "ibiza" && !CmdLine::HasArg( "-notess" ) ) {
         startTessMission();
+    } else if ( GetPlayerProfile().StoryStep == 8 && islandName == "ibiza" ) {
+        startFrogTutorial();
     } else if ( GetPlayerProfile().StoryStep == 9 ) {
-        // Story step 9 "Go Home" (FUN_00b10da0's step table, docs/re/
-        // tess_garage_spec.md 1.2): the retail beat is the drive back to the
-        // caravan, and step 10 "Home sweet home : Caravan" hands it over. The
-        // port has no mission for it, so the goal is the GPS route to the
-        // caravan's own entrance point and arriving there advances the step
-        // (the tick's takeArrival below).
-        Vector3f caravanEntrance;
-        float caravanHeading = 0.0f;
-        if ( FindSpotEntrance( islandName, "EPH_L0C_1254I", caravanEntrance, caravanHeading ) ) {
-            hud.showGoal( "Go Home" ); // [DATA] the step's own name
-            mapScreen.tickRoute( position, 0.0f );
-            mapScreen.setTarget( caravanEntrance );
-            OTDU_LOG_INFO( "FREERIDE: story step 9 'Go Home': GPS to the caravan (%.0f, %.0f), route %.0f m\n",
-                           caravanEntrance.x, caravanEntrance.z, mapScreen.getRouteLength() );
-        } else {
-            OTDU_LOG_WARN( "FREERIDE: story step 9: the caravan 'EPH_L0C_1254I' is not in the spots of '%s'\n",
-                           islandName.c_str() );
-        }
+        startGoHome();
+    } else if ( GetPlayerProfile().StoryStep == 10 && islandName == "ibiza" ) {
+        finishCaravanStep(); // a save from the caravan: driving again ends the step
+    } else if ( islandName == "hawai" && ( GetPlayerProfile().StoryStep == 12 ||
+                ( GetPlayerProfile().StoryStep == 11 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0A_1276" ) ) ) ) ) {
+        startHawaiFirstFreeride();
     } else {
         hud.showGoal( LocStr( 5038, "Enjoy!" ) );
     }
@@ -6317,6 +6309,115 @@ void GMFreeRide::tickTessMission( float deltaTime ) {
     }
 }
 
+void GMFreeRide::startFrogTutorial() {
+    // Step 8 enter (0xade7f2): timer 300 s, the GPS target cleared, goal TUTO_FROG (loc 4034).
+    // Todd as the passenger and his "FROG" voice lines are not ported.
+    bFrogTutorial = true;
+    bFrogBanked = false;
+    frogLostChains = 0;
+    frogLastGauge = 0.0f;
+    frogTimer = CmdLine::HasArg( "-frogtime" ) ? static_cast<float>( CmdLine::GetArgInt( "-frogtime", 300 ) ) : 300.0f;
+    hud.showGoal( LocStr( 4034, "Bank the first level with the F.R.I.M." ) );
+    SaveProfile( "story step 8" );
+    OTDU_LOG_INFO( "FREERIDE: story step 8 'Tuto FROG': %.0f s, goal '%s'\n", frogTimer, LocStr( 4034, "" ) );
+}
+
+void GMFreeRide::tickFrogTutorial( float deltaTime ) {
+    if ( !bFrogTutorial || state != eState::Drive ) {
+        return;
+    }
+    // 0xadd420: a bank ends it, so does the third time the running gauge falls back to 0, and the timer.
+    frogTimer -= deltaTime;
+    const float gauge = risk.getGauge();
+    if ( frogLastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
+        frogLostChains++;
+        OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
+    }
+    frogLastGauge = gauge;
+    const char *pReason = bFrogBanked ? "banked" : ( frogLostChains > 2 ? "three chains lost" : ( frogTimer < 0.0f ? "time" : nullptr ) );
+    if ( pReason == nullptr ) {
+        return;
+    }
+    // The retail waits for the end of Todd's last line here.
+    bFrogTutorial = false;
+    GetPlayerProfile().StoryStep = 9;
+    SaveProfile( "story step 9" );
+    OTDU_LOG_INFO( "FREERIDE: story step 8 'Tuto FROG' done (%s) -> step 9 'Go Home'\n", pReason );
+    startGoHome();
+}
+
+void GMFreeRide::startGoHome() {
+    // Story step 9 "Go Home" (docs/re/tess_garage_spec.md 1.2): the drive back to the caravan. The port's
+    // goal is the GPS route to the caravan's own entrance point; arriving there gives step 10 "Home sweet
+    // home : Caravan" (takeArrival in the tick).
+    Vector3f caravanEntrance;
+    float caravanHeading = 0.0f;
+    if ( FindSpotEntrance( islandName, "EPH_L0C_1254I", caravanEntrance, caravanHeading ) ) {
+        hud.showGoal( "Go Home" ); // [DATA] the step's own name
+        mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
+        mapScreen.setTarget( caravanEntrance );
+        OTDU_LOG_INFO( "FREERIDE: story step 9 'Go Home': GPS to the caravan (%.0f, %.0f), route %.0f m\n",
+                       caravanEntrance.x, caravanEntrance.z, mapScreen.getRouteLength() );
+    } else {
+        OTDU_LOG_WARN( "FREERIDE: story step 9: the caravan 'EPH_L0C_1254I' is not in the spots of '%s'\n",
+                       islandName.c_str() );
+    }
+}
+
+void GMFreeRide::finishCaravanStep() {
+    // Step 10 tick (0xadec0a): FREERIDE again after the house -> step 11 "Done", loc 4036 "Join Todd at the
+    // Classic Racing School" and the GPS on the school ERS_C.
+    GetPlayerProfile().StoryStep = 11;
+    SaveProfile( "story step 11" );
+    hud.showGoal( LocStr( 4036, "Join Todd at the Classic Racing School" ) );
+    Vector3f school;
+    float heading = 0.0f;
+    if ( FindSpotByBankPrefix( "ibiza", "ERS_C", school, heading ) ) {
+        mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
+        mapScreen.setTarget( school );
+    }
+    OTDU_LOG_INFO( "FREERIDE: story step 10 -> 11 'Done': GPS to the Classic Racing School (%.0f, %.0f), route %.0f m\n",
+                   school.x, school.z, mapScreen.getRouteLength() );
+}
+
+void GMFreeRide::startHawaiFirstFreeride() {
+    // The first landing (0x987f70): the beach hut EPH_L0A is given and becomes the home; step 12 enter
+    // (0xadf046): the GPS on it. Not ported: C_FIRST_LANDED, Marco Luzzini's car with him as the passenger,
+    // and the 300 s after which the retail starts the step again.
+    PlayerProfile &profile = GetPlayerProfile();
+    float heading = 0.0f;
+    if ( !FindSpotEntrance( "hawai", "EPH_L0A_1276", hawaiHomeEntrance, heading ) ) {
+        OTDU_LOG_WARN( "FREERIDE: story step 12: the house 'EPH_L0A_1276' has no entrance\n" );
+        return;
+    }
+    profile.StoryStep = 12;
+    GrantHouse( "EPH_L0A_1276", true );
+    SaveProfile( "story step 12" );
+    bHawaiFirstFreeride = true;
+    hud.showGoal( "Go Home" ); // [INF] the retail shows no text here in readable code
+    mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
+    mapScreen.setTarget( hawaiHomeEntrance );
+    OTDU_LOG_INFO( "FREERIDE: story step 12 'Hawai First Freeride': GPS to EPH_L0A (%.0f, %.0f), route %.0f m\n",
+                   hawaiHomeEntrance.x, hawaiHomeEntrance.z, mapScreen.getRouteLength() );
+}
+
+void GMFreeRide::tickHawaiFirstFreeride() {
+    if ( !bHawaiFirstFreeride || state != eState::Drive ) {
+        return;
+    }
+    // Step 12 tick: under 40 m from the house -> step 13 "Igloo First Intro" (CINE kind 0x2b).
+    const Vector3f car = carWorld.getTranslation();
+    const Vector3f delta( hawaiHomeEntrance.x - car.x, 0.0f, hawaiHomeEntrance.z - car.z );
+    if ( delta.length() >= 40.0f ) {
+        return;
+    }
+    bHawaiFirstFreeride = false;
+    GetPlayerProfile().StoryStep = 13;
+    SaveProfile( "story step 13" );
+    OTDU_LOG_INFO( "FREERIDE: story step 12 -> 13 'Igloo First Intro' (%.0f m from the house)\n", delta.length() );
+    pGameInstance->setNextGameMode( TestDriveGameInstance::BeginStoryStep( 13 ) );
+}
+
 void GMFreeRide::finishTessMission() {
     // State 9 with the success flag (story_spec 4.1): the passenger gets out, step 5
     // "Solar Crown exterior" = CINE kind 2 (C_SOLAR_CROWN_E).
@@ -7795,6 +7896,8 @@ void GMFreeRide::tick( float deltaTime ) {
                 return;
             }
             const std::string leftBank = interior.getSpotBank(); // exit() clears it
+            const bool bLeftHouse = interior.isHouse();
+            const bool bLeftCaravan = bLeftHouse && interior.getHouseSpot() == "EPH_L0C_1254I";
             interior.exit();
             // Out of the door (the owner, 2026-11-05: "houses out side the
             // house that you was in"): the car waits at the spot's road-side
@@ -7820,6 +7923,15 @@ void GMFreeRide::tick( float deltaTime ) {
             // spawn-time apply that waited for the renderer).
             applyTunerParts();
             OTDU_LOG_INFO( "FREERIDE: back in the car\n" );
+            // Going into the caravan ends step 9 in the retail; the GPS arrival gives 10 before that, unless the
+            // player had another target.
+            if ( GetPlayerProfile().StoryStep == 9 && bLeftCaravan ) {
+                GetPlayerProfile().StoryStep = 10;
+                ApplyStoryGrants();
+            }
+            if ( GetPlayerProfile().StoryStep == 10 && bLeftHouse ) {
+                finishCaravanStep();
+            }
             break;
         }
         case InteriorWalk::eResult::Shop:
@@ -8643,7 +8755,8 @@ void GMFreeRide::tick( float deltaTime ) {
 
             if ( !bBankWired ) {
                 bBankWired = true;
-                risk.setOnBank( []( int32_t amount ) {
+                risk.setOnBank( [ this ]( int32_t amount ) {
+                    bFrogBanked = true; // ends story step 8 "Tuto FROG"
                     GetPlayerProfile().Money += amount;
                     GetPlayerProfile().Ach.FrimBanked += amount; // the achievements' Easy Money
                     SaveProfile( "FRIM bank" );
@@ -8908,6 +9021,8 @@ void GMFreeRide::tick( float deltaTime ) {
             tickLicenseTest( deltaTime );
             updateRaceGates();
             tickTessMission( deltaTime );
+            tickFrogTutorial( deltaTime );
+            tickHawaiFirstFreeride();
             tickJaneMission( deltaTime );
             tickOutlawChase( deltaTime );
             float raceTime = 0.0f;

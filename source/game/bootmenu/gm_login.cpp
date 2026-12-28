@@ -327,6 +327,9 @@ void GMLogin::commitProfile() {
         setFocusedField( Field_Nickname, true );
         return;
     }
+    if ( GetPlayerProfile().StoryStep >= 1 ) {
+        ResetProfileForNewGame(); // -newprofile over a game in progress
+    }
     GetPlayerProfile().Name = name;
     SaveProfile( "new profile" );
     OTDU_LOG_INFO( "LOGIN: profile named '%s' (saved)\n", name.c_str() );
@@ -412,12 +415,16 @@ void GMLogin::tick( float deltaTime ) {
         // progression means the story has started (AVATAR_CHOICE sets step 1).
         if ( IsProfileLoaded() && GetPlayerProfile().StoryStep >= 1 && !CmdLine::HasArg( "-newgame" ) ) {
             // FUN_009c9180: progression loaded -> no popup, SCENARIOTUTORIAL is
-            // cleared and the mode comes from the save (the port: FREERIDE,
-            // which resumes at the saved story step). The profile is the
-            // port's <userdata>/profile.sav. -newgame forces the popup.
-            OTDU_LOG_INFO( "LOGIN: progression found (%s, story step %d) -> continue\n",
-                           GetPlayerProfile().Name.c_str(), GetPlayerProfile().StoryStep );
-            nextMode = eGameMode::GM_FreeRide;
+            // cleared and the story machine enters the saved step (its state -1
+            // tick, 0xadd959 in the Steam exe [CODE]). Without that a game left
+            // in the Solar Crown scenes or at the used car dealer came back as a
+            // plain drive and the story never went on. Step 3 stays in FREERIDE,
+            // which starts Driving Tess from it. The profile is the port's
+            // <userdata>/profile.sav. -newgame forces the popup.
+            const int32_t step = GetPlayerProfile().StoryStep;
+            nextMode = step == 3 ? eGameMode::GM_FreeRide : TestDriveGameInstance::BeginStoryStep( step );
+            OTDU_LOG_INFO( "LOGIN: progression found (%s, story step %d) -> continue in mode %d\n",
+                           GetPlayerProfile().Name.c_str(), step, static_cast<int32_t>( nextMode ) );
             setState( LS_Leave );
         } else if ( !isPopupClosing() ) {
             showNoDataPopup();
@@ -439,6 +446,9 @@ void GMLogin::tick( float deltaTime ) {
     case LS_NextMode:
         // FUN_009c9180: SCENARIOTUTORIAL = ON and no progression loaded:
         // AVATAR_CHOICE.
+        if ( GetPlayerProfile().StoryStep >= 1 ) {
+            ResetProfileForNewGame(); // -newgame over a game in progress
+        }
         nextMode = eGameMode::GM_AvatarChoice;
         setState( LS_Leave );
         break;

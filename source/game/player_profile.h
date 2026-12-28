@@ -362,6 +362,12 @@ void LoadProfile();
 // screen's save check: progression data present -> no "no data" popup).
 bool IsProfileLoaded();
 bool SaveProfile( const char *pReason );
+// A new game over a loaded one: the old save is copied to "<save>.old" and the
+// profile in memory starts empty (only the name is kept), so the money, cars,
+// houses and licences of the old game do not follow into the new one.
+void ResetProfileForNewGame();
+// The folder of the loaded profile's save (<userdata>, or the launcher profile's own folder).
+std::string GetProfileFolder();
 
 // Seconds the "saving" notice stays visible after a save (0 when none).
 float GetSaveNoticeTime();
