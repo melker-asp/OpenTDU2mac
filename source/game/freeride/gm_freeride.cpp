@@ -9695,7 +9695,7 @@ void GMFreeRide::tick( float deltaTime ) {
     hud.tick( deltaTime, hudState );
     {
         PhoneCalls::Context phoneContext;
-        phoneContext.bFreeDriving = state == eState::Drive;
+        phoneContext.bFreeDriving = state == eState::Drive && !bJaneMission; // no call asking for her with Jane in the car
         phoneContext.StoryStep = GetPlayerProfile().StoryStep;
         phoneContext.Island = ToLower( islandName );
         for ( const DuelSpot &duel : duelSpots ) {
@@ -9710,7 +9710,7 @@ void GMFreeRide::tick( float deltaTime ) {
         phoneCalls.tick( deltaTime, phoneContext, hud );
         // The save's drive (docs/state/main.md): where and how the car is, kept in the profile
         // every free-roam frame so any save - the pause menu's, a shop's - carries it.
-        if ( phoneContext.bFreeDriving && car.isLoaded() ) {
+        if ( state == eState::Drive && car.isLoaded() ) {
             PlayerProfile::LastDriveState &drive = GetPlayerProfile().LastDrive;
             const Vector3f at = carWorld.getTranslation();
             const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
