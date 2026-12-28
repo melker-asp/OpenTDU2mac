@@ -20,6 +20,7 @@
 #include "render/gs_render.h"
 #include "render/rhi/render_backend.h"
 #include "system/cmd_line.h"
+#include "system/platform_mac.h"
 
 #include "game/bootmenu/gm_login.h"
 #include "game/achievements.h"
@@ -60,6 +61,13 @@ int32_t TestDrive::InitAndRun( const char **pCmdLineArgs,
     CmdLine::Initialize( argCount, pCmdLineArgs );
 
     const char *pLogPath = CmdLine::GetArgValue( "-log" );
+#if defined( __APPLE__ )
+    // Beside the saves: the current folder is '/' for a game started from the Finder.
+    const std::string macLogPath = ( PlatformMac::GetUserDataFolder() / "opentdu2.log" ).string();
+    if ( pLogPath == nullptr ) {
+        pLogPath = macLogPath.c_str();
+    }
+#endif
     Logger::Initialize(
         CmdLine::HasArg( "-nolog" )
             ? nullptr
