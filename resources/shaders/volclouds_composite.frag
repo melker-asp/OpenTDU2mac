@@ -32,7 +32,7 @@ vec2 sampleAlphaHit( sampler2D tex, vec2 uv ) {
         const ivec2 o = ivec2( i & 1, i >> 1 );
         const ivec2 c = clamp( base + o, ivec2( 0 ), size - 1 );
         const vec4 t = texelFetch( tex, c, 0 );
-        const vec2 ah = unpackHalf2x16( floatBitsToUint( t.a ) );
+        const vec2 ah = max( unpackHalf2x16( floatBitsToUint( t.a ) ), vec2( 0.0 ) ); // -1 = skipped by the march
         const vec2 w = mix( 1.0 - f, f, vec2( o ) );
         result += ah * w.x * w.y;
     }

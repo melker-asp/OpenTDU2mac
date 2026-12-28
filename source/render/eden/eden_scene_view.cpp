@@ -2386,6 +2386,7 @@ void EdenSceneView::drawCloudLayer( const EdenSceneParams &params ) {
     if ( !fillCloudLayerParams( p, params ) ) {
         return;
     }
+    p.pViewPos = &pViewPosTarget->Color;
     volumetricClouds.marchAndAccumulate( gpRender->getDevice(), p );
 }
 

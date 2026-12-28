@@ -218,11 +218,13 @@ bool EdenClouds::initialize( RenderDevice &device ) {
         // The march push block is at the 128-byte cap, so the TDUSC opt-outs
         // ride in as a 1x1 float texture (volclouds.frag reads uLayerParams.r
         // as the second-layer amplitude, .g / .b as the march steps through the
-        // deck and the second layer). -cloudsteps <n>: the deck's steps, the
+        // deck and the second layer, .a as the skipping of the pixels the world
+        // hides). -nocloudmask: march every pixel. -cloudsteps <n>: the deck's steps, the
         // second layer keeps its 2 : 7 share.
         const int32_t steps = Clamp( CmdLine::GetArgInt( "-cloudsteps", kDefaultMarchSteps ), 8, 128 );
         const float layerParams[4] = { CmdLine::HasArg( "-nosecondlayer" ) ? 0.0f : 1.0f, static_cast<float>( steps ),
-                                       static_cast<float>( Max( 4, steps * 2 / 7 ) ), 0.0f };
+                                       static_cast<float>( Max( 4, steps * 2 / 7 ) ),
+                                       CmdLine::HasArg( "-nocloudmask" ) ? 0.0f : 1.0f };
         const void *pData = layerParams;
         const uint32_t size = sizeof( layerParams );
         pLayerParams = pDevice->createTexture( VK_IMAGE_VIEW_TYPE_2D, 1, 1, 1, 1, 1,
@@ -384,7 +386,7 @@ void EdenClouds::setWeatherTargets( float newCoverage, float newDarkness, float 
 
 void EdenClouds::marchAndAccumulate( RenderDevice &device, const Params &params ) {
     if ( pDevice == nullptr || pBaseNoise == nullptr || pMarchTarget == nullptr || pHistory[0] == nullptr ||
-         pHistory[1] == nullptr ) {
+         pHistory[1] == nullptr || params.pViewPos == nullptr ) {
         return;
     }
     pDevice = &device;
@@ -420,12 +422,12 @@ void EdenClouds::marchAndAccumulate( RenderDevice &device, const Params &params 
         params.ambient.x, params.ambient.y, params.ambient.z, params.windZ,
         params.fogColor.x, params.fogColor.y, params.fogColor.z, thresholdForCoverage( coverage ),
     };
-    GPUTexture *pMarchTextures[3] = { pBaseNoise, pDetailNoise, pLayerParams };
+    GPUTexture *pMarchTextures[4] = { pBaseNoise, pDetailNoise, pLayerParams, params.pViewPos };
     device.beginGpuPass( "clouds" );
     device.beginRenderTarget( pMarchTarget, true ); // every pixel is written: nothing to load
     // The 3D noise tiles are seamless: sample them wrapped (the default clamp
     // would flatten everything beyond half a tile).
-    fullscreen.draw( device, kSPIRV_volclouds_frag, sizeof( kSPIRV_volclouds_frag ), pMarchTextures, 3, push,
+    fullscreen.draw( device, kSPIRV_volclouds_frag, sizeof( kSPIRV_volclouds_frag ), pMarchTextures, 4, push,
                      sizeof( push ), eBlendMode::BM_Opaque, eSamplerFilter::SF_Linear, false, false,
                      eSamplerAddress::SA_Wrap );
     device.endRenderTarget();

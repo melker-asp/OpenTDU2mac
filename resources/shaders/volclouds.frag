@@ -19,7 +19,8 @@
 // darkness scalar pulling the second layer into the storm deck. The two
 // opt-outs ride in through uLayerParams (the push-constant block is at the
 // 128-byte cap): a 1x1 RGBA32F texture filled once by EdenClouds::initialize
-// (r = second layer amplitude, g / b = steps through the deck / second layer).
+// (r = second layer amplitude, g / b = steps through the deck / second layer,
+// a = 1: skip the pixels the world hides).
 //
 // Output: premultiplied colour; the alpha channel carries
 // packHalf2x16(alpha, hitDistance / kMaxDistance) for the accumulate pass
@@ -29,6 +30,7 @@
 layout( set = 0, binding = 0 ) uniform sampler3D uBase;
 layout( set = 0, binding = 1 ) uniform sampler3D uDetail;
 layout( set = 0, binding = 2 ) uniform sampler2D uLayerParams;
+layout( set = 0, binding = 3 ) uniform sampler2D uViewPos; // gViewPos of the Z pre-pass (viewpos.frag), scene res
 layout( push_constant ) uniform PushConstants {
     vec4 CamPos;   // xyz camera (world), w time (s)
     vec4 Right;    // xyz camera right * tan(fov / 2) * aspect, w coverage 0..1
@@ -252,6 +254,30 @@ void marchSegment( vec3 dir, float tNear, float tFar, int steps, float seed, boo
     }
 }
 
+// True when the world hides every cloud farther than `nearest` metres around
+// this pixel: all scene pixels of the 8 x 8 block centred on it (twice the
+// texel's own footprint, so the composite's 2 x 2 blend never meets a skipped
+// texel at a visible pixel) are nearer. Only the byte with the exponent and 3
+// mantissa bits is read, rounded up; the sky is stored as 1 (byte 120).
+bool hiddenByWorld( float nearest ) {
+    const vec2 texel = 1.0 / vec2( textureSize( uViewPos, 0 ) );
+    const float limit = min( nearest, 60000.0 );
+    for ( int y = 0; y < 4; y++ ) {
+        for ( int x = 0; x < 4; x++ ) {
+            // Clamped by hand: the noise needs the pass's wrapping sampler.
+            const vec2 uv = clamp( inTexcoord + vec2( float( x ) * 2.0 - 3.0, float( y ) * 2.0 - 3.0 ) * texel,
+                                   texel, 1.0 - texel );
+            const vec4 code = floor( textureGather( uViewPos, uv, 2 ) * 255.0 + 0.5 );
+            const vec4 exponent = floor( code / 8.0 );
+            const vec4 viewZ = exp2( exponent - 15.0 ) * ( 1.0 + ( code - exponent * 8.0 + 1.0 ) / 8.0 );
+            if ( any( equal( code, vec4( 120.0 ) ) ) || any( greaterThan( viewZ, vec4( limit ) ) ) ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void main() {
     // The texcoords are D3D style (0,0 top left): the vertical NDC of the ray
     // must flip, or the sky renders mirrored below the horizon (attempt 1's
@@ -271,6 +297,12 @@ void main() {
     bool bSeg2 = range2.y > range2.x && range2.x < kMaxDistance;
     if ( !bSeg1 && !bSeg2 ) {
         outColor = vec4( 0.0 );
+        return;
+    }
+    if ( layerParams.a > 0.5 && hiddenByWorld( min( bSeg1 ? range1.x : 1e9, bSeg2 ? range2.x : 1e9 ) ) ) {
+        // Alpha -1 = skipped. The distance 1 keeps the packed bits a normal
+        // float (a zero there makes it a denormal, which the GPU flushes to 0).
+        outColor = vec4( 0.0, 0.0, 0.0, uintBitsToFloat( packHalf2x16( vec2( -1.0, 1.0 ) ) ) );
         return;
     }
     if ( bSeg1 ) {

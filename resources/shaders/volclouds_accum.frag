@@ -7,7 +7,9 @@
 // averages out instead of reading as dither. The history colour and alpha are
 // clamped against the neighbourhood of the current march, so weather changes
 // and reprojected ghosts converge instead of smearing. The alpha channel of
-// both inputs carries packHalf2x16(alpha, hitDistance / kMaxDistance).
+// both inputs carries packHalf2x16(alpha, hitDistance / kMaxDistance); alpha -1
+// marks a texel the march skipped because the world hides it: it has no cloud
+// value, so nothing may blend with it.
 layout( set = 0, binding = 0 ) uniform sampler2D uCurrent;
 layout( set = 0, binding = 1 ) uniform sampler2D uHistory;
 layout( push_constant ) uniform PushConstants {
@@ -29,26 +31,32 @@ const float kMaxDistance = 60000.0; // shared with the march / composite passes
 // NOT be linearly filtered: interpolating the float whose *bits* are two halves
 // produces garbage (the composite drew white speckles over the whole scene).
 // Unpack the four nearest texels and blend the decoded pair instead.
-vec2 sampleAlphaHit( sampler2D tex, vec2 uv ) {
+// z: the smallest alpha of the four, below 0 when a skipped texel is among them.
+vec3 sampleAlphaHit( sampler2D tex, vec2 uv ) {
     const ivec2 size = textureSize( tex, 0 );
     const vec2 texel = uv * vec2( size ) - 0.5;
     const ivec2 base = ivec2( floor( texel ) );
     const vec2 f = texel - vec2( base );
-    vec2 result = vec2( 0.0 );
+    vec3 result = vec3( 0.0, 0.0, 1.0 );
     for ( int i = 0; i < 4; i++ ) {
         const ivec2 o = ivec2( i & 1, i >> 1 );
         const ivec2 c = clamp( base + o, ivec2( 0 ), size - 1 );
         const vec4 t = texelFetch( tex, c, 0 );
         const vec2 ah = unpackHalf2x16( floatBitsToUint( t.a ) );
         const vec2 w = mix( 1.0 - f, f, vec2( o ) );
-        result += ah * w.x * w.y;
+        result.xy += ah * w.x * w.y;
+        result.z = min( result.z, ah.x );
     }
     return result;
 }
 
 void main() {
     const vec4 current = texture( uCurrent, inTexcoord );
-    const vec2 currentAH = sampleAlphaHit( uCurrent, inTexcoord ); // x alpha, y hit distance (0..1)
+    const vec2 currentAH = sampleAlphaHit( uCurrent, inTexcoord ).xy; // x alpha, y hit distance (0..1)
+    if ( currentAH.x < -0.5 ) {
+        outColor = current;
+        return;
+    }
 
     vec4 history = current;
     vec2 historyAH = currentAH;
@@ -68,7 +76,8 @@ void main() {
                       0.5 - 0.5 * dot( v, pc.PrevUp.xyz ) / ( z * pc.PrevCam.w ) );
             if ( all( greaterThan( uvHistory, vec2( 0.0 ) ) ) && all( lessThan( uvHistory, vec2( 1.0 ) ) ) ) {
                 history = texture( uHistory, uvHistory );
-                historyAH = sampleAlphaHit( uHistory, uvHistory );
+                const vec3 previous = sampleAlphaHit( uHistory, uvHistory );
+                historyAH = previous.xy;
                 // Clamp the history against the neighbourhood of this frame's
                 // march (colour and alpha), so changes converge instead of ghosting.
                 const vec2 texel = 1.0 / vec2( textureSize( uCurrent, 0 ) );
@@ -76,15 +85,24 @@ void main() {
                 float alphaLo = currentAH.x, alphaHi = currentAH.x;
                 for ( int i = 0; i < 4; i++ ) {
                     const vec2 offset = vec2( ( i & 1 ) != 0 ? 1.5 : -1.5, ( i & 2 ) != 0 ? 1.5 : -1.5 );
+                    const vec3 tapAH = sampleAlphaHit( uCurrent, inTexcoord + offset * texel );
+                    if ( tapAH.z < 0.0 ) {
+                        continue;
+                    }
                     const vec4 tap = texture( uCurrent, inTexcoord + offset * texel );
                     lo = min( lo, tap );
                     hi = max( hi, tap );
-                    const float a = sampleAlphaHit( uCurrent, inTexcoord + offset * texel ).x;
+                    const float a = tapAH.x;
                     alphaLo = min( alphaLo, a );
                     alphaHi = max( alphaHi, a );
                 }
                 history.rgb = clamp( history.rgb, lo.rgb - 0.004, hi.rgb + 0.004 );
                 historyAH.x = clamp( historyAH.x, alphaLo - 0.004, alphaHi + 0.004 );
+                if ( previous.z < 0.0 ) {
+                    // Hidden a frame ago: no history here yet.
+                    history = current;
+                    historyAH = currentAH;
+                }
             } else {
                 // The cloud left the screen: this frame only.
                 history = current;
