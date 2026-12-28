@@ -543,6 +543,7 @@ private:
     struct PipelineState {
         uint32_t SrcBlend = 0, DstBlend = 0, CullMode = 0, BlendOp = 0, WriteMask = 0, DepthFunc = 0, BlendFactor = 0;
         bool bDepthTest = false, bDepthWrite = false, bBlended = false;
+        bool bAlphaTest = false; // only with specialized pipelines (UseSpecializedPipelines), else always false
     };
     static PipelineKey makePipelineKey( VkRenderPass pass, const EdenProgram *pProgram, const EdenMesh &mesh,
                                         const PipelineState &state );
