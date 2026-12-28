@@ -725,6 +725,10 @@ bool CinematicCar::load( const Desc &requested ) {
     car.setKeepParsedGeometry( requested.bKeepParsedGeometry );
     if ( !car.load( *pRenderer, carBank, modelName.c_str(), nullptr,
                     carOwner.c_str() ) ) {
+        // A mod's bank with a model that cannot be read: the game's own instead.
+        if ( gpFile->rejectModFile( carPath.c_str(), "the car's model in it cannot be read" ) ) {
+            return load( requested );
+        }
         return false;
     }
     if ( rimBank.load(
