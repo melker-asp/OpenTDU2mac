@@ -6,6 +6,7 @@
 #include "render/eden/eden_postfx.h"
 #include "render/renderer_2d.h"
 #include "game/freeride/chase_camera.h"
+#include "game/key_hint.h"
 #include "input/gs_input.h"
 #include "system/cmd_line.h"
 #include "render/gs_render.h"
@@ -68,7 +69,8 @@ void PhotoCamera::open( const Vector3f &carPosition, const EdenSceneView::Camera
     bOpen = true;
     bLooking = false;
     bCaptured = false;
-    prompt = "A / Enter: take the photo     B: back     (right stick / mouse: look)";
+    prompt = KeyHint( "A: take the photo     B: back     (right stick: look)",
+                      "Enter: take the photo     Esc: back     (mouse button held: look)" );
     OTDU_LOG_INFO( "PhotoCamera: open at (%.1f, %.1f, %.1f), photos in '%s' (%d so far), car (%.0f, %.0f)\n",
                    position.x, position.y, position.z, photoFolder.c_str(), photoCount, carPosition.x, carPosition.z );
 }
@@ -169,8 +171,11 @@ bool PhotoCamera::tick( float deltaTime, const Vector3f &carPosition ) {
              ( key( SDL_SCANCODE_W, SDL_SCANCODE_UP ) ? 1.0f : 0.0f );
     moveX += ( key( SDL_SCANCODE_D, SDL_SCANCODE_RIGHT ) ? 1.0f : 0.0f ) -
              ( key( SDL_SCANCODE_A, SDL_SCANCODE_LEFT ) ? 1.0f : 0.0f );
-    const float up = ( key( SDL_SCANCODE_E, SDL_SCANCODE_SPACE ) || gpInput->isDown( eInputAction::IA_MenuUp ) ? 1.0f : 0.0f ) -
-                     ( key( SDL_SCANCODE_Q, SDL_SCANCODE_LCTRL ) || gpInput->isDown( eInputAction::IA_MenuDown ) ? 1.0f : 0.0f );
+    // (The arrow keys are menu keys too: they only move, they do not climb.)
+    const bool padUp = gpInput->isDown( eInputAction::IA_MenuUp ) && !gpInput->isKeyDown( SDL_SCANCODE_UP );
+    const bool padDown = gpInput->isDown( eInputAction::IA_MenuDown ) && !gpInput->isKeyDown( SDL_SCANCODE_DOWN );
+    const float up = ( key( SDL_SCANCODE_E, SDL_SCANCODE_SPACE ) || padUp ? 1.0f : 0.0f ) -
+                     ( key( SDL_SCANCODE_Q, SDL_SCANCODE_LCTRL ) || padDown ? 1.0f : 0.0f );
     const Vector3f forward( sinf( yaw ) * cosf( pitch ), sinf( pitch ), cosf( yaw ) * cosf( pitch ) );
     const Vector3f right( -forward.z, 0.0f, forward.x ); // Eden x points to the left of the screen
     const Vector3f move = forward * ( -moveY ) + right * moveX + Vector3f( 0.0f, up, 0.0f ); // stick / D right = right
@@ -295,6 +300,16 @@ void DrawTab( Renderer2D &r, const Font *pFont, float x, float y, float w, float
     r.drawRectOutline( Rect2D( x, y, w, h ), 1.5f, Rgba( 170, 172, 178 ) );
     r.drawText( pFont, tag, x + w * 0.5f, y + h * 0.5f - 9.0f, 17.0f, Rgba( 205, 207, 212 ), eTextAlign::TA_Center );
 }
+
+// The pad button, or the key that does the same.
+void DrawPrompt( Renderer2D &r, const Font *pFont, float cx, float cy, const char *pButton, const char *pKey, uint32_t fill ) {
+    if ( AreKeyHintsShown() ) {
+        const float w = pKey[1] != '\0' ? 60.0f : 34.0f;
+        DrawTab( r, pFont, cx + 26.0f - w, cy - 15.0f, w, 30.0f, pKey );
+    } else {
+        DrawButton( r, pFont, cx, cy, pButton, fill );
+    }
+}
 } // namespace
 
 void PhotoCamera::drawUi( Renderer2D &renderer ) const {
@@ -307,26 +322,39 @@ void PhotoCamera::drawUi( Renderer2D &renderer ) const {
     // The top bar: a dark band with Move / Zoom / Tilt / Rotate.
     renderer.drawGradient( Rect2D( 0.0f, 0.0f, 1280.0f, 108.0f ), Rgba( 10, 20, 40, 215 ), Rgba( 10, 20, 40, 150 ) );
     renderer.drawRect( Rect2D( 0.0f, 106.0f, 1280.0f, 2.0f ), Rgba( 150, 155, 165, 200 ) );
-    DrawStick( renderer, pFont, 196.0f, 62.0f, "LS" );
+    const bool bKeys = AreKeyHintsShown();
+    if ( bKeys ) {
+        DrawTab( renderer, pFont, 132.0f, 48.0f, 80.0f, 30.0f, "W A S D" );
+    } else {
+        DrawStick( renderer, pFont, 196.0f, 62.0f, "LS" );
+    }
     renderer.drawText( pFont, "Move", 220.0f, 50.0f, 28.0f, kLabel );
-    DrawTab( renderer, pFont, 430.0f, 46.0f, 30.0f, 38.0f, "LT" );
-    DrawTab( renderer, pFont, 466.0f, 46.0f, 30.0f, 38.0f, "RT" );
+    if ( bKeys ) {
+        DrawTab( renderer, pFont, 430.0f, 48.0f, 66.0f, 30.0f, "Scroll" );
+    } else {
+        DrawTab( renderer, pFont, 430.0f, 46.0f, 30.0f, 38.0f, "LT" );
+        DrawTab( renderer, pFont, 466.0f, 46.0f, 30.0f, 38.0f, "RT" );
+    }
     renderer.drawText( pFont, "Zoom", 505.0f, 50.0f, 28.0f, kLabel );
-    DrawTab( renderer, pFont, 668.0f, 48.0f, 44.0f, 30.0f, "LB" );
-    DrawTab( renderer, pFont, 714.0f, 48.0f, 44.0f, 30.0f, "RB" );
+    DrawTab( renderer, pFont, 668.0f, 48.0f, 44.0f, 30.0f, bKeys ? "R" : "LB" );
+    DrawTab( renderer, pFont, 714.0f, 48.0f, 44.0f, 30.0f, bKeys ? "F" : "RB" );
     renderer.drawText( pFont, "Tilt", 750.0f, 50.0f, 28.0f, kLabel );
-    DrawStick( renderer, pFont, 938.0f, 62.0f, "RS" );
+    if ( bKeys ) {
+        DrawTab( renderer, pFont, 866.0f, 48.0f, 90.0f, 30.0f, "Mouse drag" );
+    } else {
+        DrawStick( renderer, pFont, 938.0f, 62.0f, "RS" );
+    }
     renderer.drawText( pFont, "Rotate", 964.0f, 50.0f, 28.0f, kLabel );
     // The bottom bar: Take a Photo / Back / Options (the Options panel shows
     // OK / Back).
     renderer.drawGradient( Rect2D( 0.0f, 616.0f, 1280.0f, 104.0f ), Rgba( 10, 20, 40, 150 ), Rgba( 10, 20, 40, 215 ) );
     renderer.drawRect( Rect2D( 0.0f, 616.0f, 1280.0f, 2.0f ), Rgba( 150, 155, 165, 200 ) );
     if ( !bOptions ) {
-        DrawButton( renderer, pFont, 295.0f, 650.0f, "A", Rgba( 70, 150, 50 ) );
+        DrawPrompt( renderer, pFont, 295.0f, 650.0f, "A", "Enter", Rgba( 70, 150, 50 ) );
         renderer.drawText( pFont, "Take a Photo", 330.0f, 636.0f, 28.0f, kLabel );
-        DrawButton( renderer, pFont, 553.0f, 650.0f, "B", Rgba( 175, 45, 50 ) );
+        DrawPrompt( renderer, pFont, 553.0f, 650.0f, "B", "Esc", Rgba( 175, 45, 50 ) );
         renderer.drawText( pFont, "Back", 588.0f, 636.0f, 28.0f, kLabel );
-        DrawButton( renderer, pFont, 786.0f, 650.0f, "X", Rgba( 40, 115, 190 ) );
+        DrawPrompt( renderer, pFont, 786.0f, 650.0f, "X", "X", Rgba( 40, 115, 190 ) );
         renderer.drawText( pFont, "Options", 821.0f, 636.0f, 28.0f, kLabel );
         // The aiming reticle: four arcs round a dot [DATA: the reference shot].
         const float cx = 640.0f, cy = 366.0f;
@@ -336,9 +364,9 @@ void PhotoCamera::drawUi( Renderer2D &renderer ) const {
         }
         DrawDisc( renderer, cx, cy, 12.0f, Rgba( 235, 235, 235, 230 ) );
     } else {
-        DrawButton( renderer, pFont, 745.0f, 650.0f, "A", Rgba( 70, 150, 50 ) );
+        DrawPrompt( renderer, pFont, 745.0f, 650.0f, "A", "Enter", Rgba( 70, 150, 50 ) );
         renderer.drawText( pFont, "OK", 780.0f, 636.0f, 28.0f, kLabel );
-        DrawButton( renderer, pFont, 874.0f, 650.0f, "B", Rgba( 175, 45, 50 ) );
+        DrawPrompt( renderer, pFont, 874.0f, 650.0f, "B", "Esc", Rgba( 175, 45, 50 ) );
         renderer.drawText( pFont, "Back", 909.0f, 636.0f, 28.0f, kLabel );
         // The panel.
         const float px = 48.0f, py = 18.0f, pw = 376.0f, ph = 650.0f;

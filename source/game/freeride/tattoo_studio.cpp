@@ -4,6 +4,7 @@
 #include "audio/frontend_audio.h"
 #include "filesystem/gs_file.h"
 #include "flash/gs_flash.h"
+#include "game/key_hint.h"
 #include "game/player_profile.h"
 #include "input/gs_input.h"
 #include "render/renderer_2d.h"
@@ -366,12 +367,13 @@ void TattooStudio::draw( Renderer2D &renderer ) {
     }
     renderer.drawText( pFont, "Left / Right: turn   Up / Down: aim", x0 + w * 0.5f, y0 + h - 122.0f, 17.0f, Rgba( 210, 210, 210 ),
                        eTextAlign::TA_Center );
-    renderer.drawText( pFont, "A: place   X: design   Y: ink", x0 + w * 0.5f, y0 + h - 100.0f, 17.0f, Rgba( 210, 210, 210 ),
+    renderer.drawText( pFont, KeyHint( "A: place   X: design   Y: ink", "Enter: place   X: design   Y: ink" ), x0 + w * 0.5f, y0 + h - 100.0f, 17.0f, Rgba( 210, 210, 210 ),
                        eTextAlign::TA_Center );
-    renderer.drawText( pFont, "LB / RB: size   R stick: size / rotate", x0 + w * 0.5f, y0 + h - 78.0f, 17.0f, Rgba( 210, 210, 210 ),
+    renderer.drawText( pFont, KeyHint( "LB / RB: size   R stick: size / rotate", "V / C: size   Q / E: rotate" ), x0 + w * 0.5f, y0 + h - 78.0f, 17.0f, Rgba( 210, 210, 210 ),
                        eTextAlign::TA_Center );
-    renderer.drawText( pFont, "R stick click / Del: remove   B: undo", x0 + w * 0.5f, y0 + h - 56.0f, 17.0f, Rgba( 210, 210, 210 ),
+    renderer.drawText( pFont, KeyHint( "R stick click: remove   B: undo", "H: remove   Backspace: undo" ), x0 + w * 0.5f, y0 + h - 56.0f, 17.0f, Rgba( 210, 210, 210 ),
                        eTextAlign::TA_Center );
-    renderer.drawText( pFont, bFace ? "Select / M: whole body   Start: pay" : "Select / M: face   Start: pay and leave", x0 + w * 0.5f, y0 + h - 34.0f, 17.0f, Rgba( 210, 210, 210 ), eTextAlign::TA_Center );
+    renderer.drawText( pFont, bFace ? KeyHint( "Select: whole body   Start: pay", "M: whole body   Esc: pay" )
+                                    : KeyHint( "Select: face   Start: pay and leave", "M: face   Esc: pay and leave" ), x0 + w * 0.5f, y0 + h - 34.0f, 17.0f, Rgba( 210, 210, 210 ), eTextAlign::TA_Center );
     renderer.end();
 }

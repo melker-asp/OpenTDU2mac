@@ -44,6 +44,7 @@
 #include "world/eden_world.h"
 
 #include "imgui.h"
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_timer.h>
 #include "physics/vehicle_collision.h"
@@ -7314,7 +7315,7 @@ void GMFreeRide::tick( float deltaTime ) {
             if ( gpInput->wasPressed( eInputAction::IA_MenuDown ) ) {
                 mapScreen.menuMove( 1 );
             }
-            if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) && mapScreen.menuAccept() ) {
+            if ( ( mapScreen.menuMouse() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) && mapScreen.menuAccept() ) {
                 Vector3f travelPoint;
                 if ( mapScreen.takeFastTravel( travelPoint ) ) {
                     OTDU_LOG_INFO( "FREERIDE: fast travel (Go there) to (%.1f, %.1f, %.1f)\n", travelPoint.x, travelPoint.y, travelPoint.z );
@@ -7328,8 +7329,8 @@ void GMFreeRide::tick( float deltaTime ) {
             }
             return;
         }
-        if ( gpInput->wasPressed( eInputAction::IA_MenuBack ) || gpInput->wasPressed( eInputAction::IA_Map ) ||
-             gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( mapScreen.takeMouseBack() || gpInput->wasPressed( eInputAction::IA_MenuBack ) ||
+             gpInput->wasPressed( eInputAction::IA_Map ) || gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
             if ( mapScreen.isContest() && mapScreen.contestBack() ) {
                 return; // the extended pop-up closes first
             }
@@ -7373,7 +7374,8 @@ void GMFreeRide::tick( float deltaTime ) {
                     mapScreen.contestStep( -1 );
                 } else if ( gpInput->wasPressed( eInputAction::IA_MenuDown ) ) {
                     mapScreen.contestStep( 1 );
-                } else if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) && mapScreen.contestAccept() ) {
+                } else if ( ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) &&
+                            mapScreen.contestAccept() ) {
                     std::string race;
                     if ( mapScreen.takeContestRace( race ) ) {
                         pendingContestRace = race;
@@ -7390,7 +7392,7 @@ void GMFreeRide::tick( float deltaTime ) {
                 mapScreen.cardPage( -1 );
             } else if ( gpInput->wasPressed( eInputAction::IA_MenuRight ) ) {
                 mapScreen.cardPage( 1 );
-            } else if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
+            } else if ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
                 mapScreen.cardAccept();
                 std::string travelIsland;
                 if ( mapScreen.takeIslandTravel( travelIsland ) ) {
@@ -7405,7 +7407,7 @@ void GMFreeRide::tick( float deltaTime ) {
                     teleportTo( travelPoint, 0.0f, false );
                 }
             }
-        } else if ( mapScreen.isUiShown() && gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
+        } else if ( mapScreen.isUiShown() && ( mapScreen.takeMouseAccept() || gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) ) {
             // OK on a spot's hover card opens its pop-up; elsewhere it opens the menu at the cursor:
             // go there / target / bookmark (the retail wording)
             if ( !mapScreen.cardAccept() ) {
@@ -7781,7 +7783,7 @@ void GMFreeRide::tick( float deltaTime ) {
             // right button held) and "Zoom" (wheel) around the car [DATA: the
             // movie's help bar names both; the controls are INF].
             float orbitX = gpInput->getRightStickX(), orbitY = gpInput->getRightStickY();
-            if ( gpInput->isMouseButtonDown( 1 ) ) {
+            if ( gpInput->isMouseButtonDown( SDL_BUTTON_RIGHT ) ) {
                 orbitX += gpInput->getMouseDeltaX() * 0.25f;
                 orbitY += gpInput->getMouseDeltaY() * 0.25f;
             }
@@ -8003,7 +8005,7 @@ void GMFreeRide::tick( float deltaTime ) {
     // Pause menu (MAIN.vmf): ESC opens it, ESC again (or "Resume") closes it.
     // The world is frozen while it is up (the HUD keeps its last state).
     if ( pauseMenu.isOpen() ) {
-        if ( gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( pauseMenu.wasClosePressed() ) {
             // ESC is bound to MENU_PAUSE and MENU_BACK: close, do not send
             // the "back" key of the movie (that is the options screen).
             pauseMenu.close();
@@ -8621,7 +8623,13 @@ void GMFreeRide::tick( float deltaTime ) {
                                 pool.PoolAlong = 2.0f;
                                 pool.PoolAcross = halfSpan + 0.5f;
                             }
-                            pool.Intensity = bReverse ? 1.0f : 0.7f;
+                            // By day the pool is as weak as the traffic's (0.22 / 0.55 = 0.4 [INF]); the
+                            // change follows car_headlights_intensity (0 by day, 1..2 at night [DATA]).
+                            // -daypool <x>: another day value (1 = as at night).
+                            static const float dayPool =
+                                CmdLine::HasArg( "-daypool" ) ? static_cast<float>( atof( CmdLine::GetArgValue( "-daypool" ) ) ) : 0.4f;
+                            const float lamps = pWeather != nullptr ? pWeather->getFloat( "car_headlights_intensity", 1.0f ) : 1.0f;
+                            pool.Intensity = ( bReverse ? 1.0f : 0.7f ) * ( dayPool + ( 1.0f - dayPool ) * Clamp( lamps, 0.0f, 1.0f ) );
                             if ( bReverse ) {
                                 pool.Tint = Vector4f( 1.0f, 1.0f, 1.0f, 0.42f ); // the white reverse lamps
                             }

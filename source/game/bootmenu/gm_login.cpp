@@ -8,6 +8,7 @@
 #include "filesystem/gs_file.h"
 #include "flash/gs_flash.h"
 #include "game/player_profile.h"
+#include "game/flash_mouse.h"
 #include "input/gs_input.h"
 #include "render/gs_render.h"
 #include "system/cmd_line.h"
@@ -293,15 +294,21 @@ void GMLogin::tickProfileScreen( float deltaTime ) {
     if ( gpInput->wasPressed( eInputAction::IA_MenuValidate ) ) {
         main.sendKey( 13 );
     }
-    if ( gpInput->wasPressed( eInputAction::IA_MenuBack ) ) {
-        // ESC = B: quit on this screen (the fields are cleared backspaces
-        // first, the retail dialog has no cancel without a profile).
+    if ( gpInput->wasPressed( eInputAction::IA_MenuBack ) && !gpInput->wasBackspacePressed() ) {
+        // ESC = B: quit on this screen (the retail dialog has no cancel
+        // without a profile). Backspace is MENU_BACK too, but here it edits
+        // the text (above): it must not end the game.
         main.sendKey( 8 );
     }
-    if ( gpInput->wasMouseClicked() ) {
-        main.sendMouseRelease( gpInput->getMouseX(), gpInput->getMouseY() );
-    }
+    SendMouse( main );
     main.tick( deltaTime );
+    if ( bReopenRequested ) {
+        // The movie closed the dialog itself before it asked (pnew): back to
+        // it, or the player is left at an empty profile list.
+        bReopenRequested = false;
+        main.gotoLabel( "/menus/profile/new_profile", "open", true );
+        pushFieldVariables();
+    }
     if ( bCommitRequested ) {
         bCommitRequested = false;
         bProfileUiReady = false;
@@ -325,6 +332,7 @@ void GMLogin::commitProfile() {
     if ( name.empty() ) {
         OTDU_LOG_INFO( "LOGIN: empty nickname - the New profile dialog stays open\n" );
         setFocusedField( Field_Nickname, true );
+        bReopenRequested = true;
         return;
     }
     if ( GetPlayerProfile().StoryStep >= 1 ) {

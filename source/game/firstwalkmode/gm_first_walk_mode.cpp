@@ -486,6 +486,12 @@ bool GMFirstWalkMode::wasAccessoriesLeftPressed() const {
             return true;
         }
     }
+#if defined( __APPLE__ )
+    // The laptop key (J), or the one the player chose: the one the tip names.
+    if ( gpInput->wasPressed( eInputAction::IA_AccessoriesLeft ) ) {
+        return true;
+    }
+#endif
     return gpInput->wasPressed( eInputAction::IA_MenuLeft ) && !gpInput->isDown( eInputAction::IA_AvatarLeft );
 }
 
@@ -629,7 +635,7 @@ void GMFirstWalkMode::tick( float deltaTime ) {
     // Pause menu (MAIN.vmf): ESC opens it in the walk mode (during the
     // C_INTRO cinematic ESC keeps its skip role below).
     if ( pauseMenu.isOpen() ) {
-        if ( gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( pauseMenu.wasClosePressed() ) {
             pauseMenu.close();
             return;
         }

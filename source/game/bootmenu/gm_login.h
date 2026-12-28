@@ -62,6 +62,7 @@ private:
     std::string fields[Field_Count];
     int32_t focusedField = Field_Nickname;
     bool bCommitRequested = false;
+    bool bReopenRequested = false; // an empty nickname: open the dialog again
     TitleScene titleScene;
     std::string island = "ibiza";
     // FlashSounds::PlayFrontEndMusic "LOGIN" (FUN_00d85280): the loose wav

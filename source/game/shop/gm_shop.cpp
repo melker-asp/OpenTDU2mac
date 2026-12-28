@@ -10,6 +10,7 @@
 #include "database/gs_database.h"
 #include "flash/flash_player.h"
 #include "game/car_shop.h"
+#include "game/flash_mouse.h"
 #include "game/achievements.h"
 #include "game/house_shop.h"
 #include "game/licenses.h"
@@ -2330,9 +2331,7 @@ void GMShop::routeInput() {
                            ui.getVariable( "/:buy_windows_pos" ).c_str(), ui.getVariable( "/:num_option" ).c_str() );
         }
     }
-    if ( gpInput->wasMouseClicked() ) {
-        ui.sendMouseRelease( gpInput->getMouseX(), gpInput->getMouseY() );
-    }
+    SendMouse( ui );
 }
 
 void GMShop::tick( float deltaTime ) {

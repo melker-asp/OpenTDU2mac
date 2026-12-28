@@ -977,7 +977,7 @@ void GMCasino::tick( float deltaTime ) {
     // players / options / profiles / exit_game). Everything is frozen while it
     // is up.
     if ( pauseMenu.isOpen() ) {
-        if ( gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( pauseMenu.wasClosePressed() ) {
             pauseMenu.close();
             return;
         }

@@ -31,6 +31,21 @@ option( OTDU_ENABLE_D3D9 "Build the Direct3D 9 backend (not implemented yet)" OF
 if( APPLE )
     # Source paths in the program (log calls) without the builder's home folder.
     add_compile_options( "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" )
+    # The libraries: downloaded into the build folder, or taken from the folders
+    # given with -DFETCHCONTENT_SOURCE_DIR_<NAME>=.
+    add_compile_options( "-fmacro-prefix-map=${CMAKE_BINARY_DIR}/_deps/=" )
+    get_cmake_property( OTDU_CACHE_VARIABLES CACHE_VARIABLES )
+    set( OTDU_DEPS_FOLDERS "" )
+    foreach( OTDU_VARIABLE ${OTDU_CACHE_VARIABLES} )
+        if( OTDU_VARIABLE MATCHES "^FETCHCONTENT_SOURCE_DIR_" AND NOT "${${OTDU_VARIABLE}}" STREQUAL "" )
+            get_filename_component( OTDU_DEPS_FOLDER "${${OTDU_VARIABLE}}" DIRECTORY )
+            list( APPEND OTDU_DEPS_FOLDERS "${OTDU_DEPS_FOLDER}" )
+        endif()
+    endforeach()
+    list( REMOVE_DUPLICATES OTDU_DEPS_FOLDERS )
+    foreach( OTDU_DEPS_FOLDER ${OTDU_DEPS_FOLDERS} )
+        add_compile_options( "-fmacro-prefix-map=${OTDU_DEPS_FOLDER}/=" )
+    endforeach()
 endif()
 
 include( cmake/Dependencies.cmake )

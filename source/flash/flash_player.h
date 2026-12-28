@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "flash/flash_definitions.h"
 
 // The retail stage destination rect (normalized to the backbuffer: x0, y0,
@@ -94,6 +96,7 @@ public:
         Clip *pClip = nullptr;
         std::shared_ptr<Object> pObject;
         int32_t FunctionIndex = -1;
+        uint64_t ScopeId = 0; // Function: Instance::Id of the clip that defined it (0 = the root)
 
         static Value MakeNumber( double v ) { Value r; r.Type = eType::Number; r.Number = v; return r; }
         static Value MakeString( std::string v ) { Value r; r.Type = eType::String; r.String = std::move( v ); return r; }
@@ -111,6 +114,10 @@ public:
     };
 
     struct Instance {
+        // Never used twice, unlike the address: what is kept from one frame to
+        // the next (the hovered button) is the number.
+        static inline std::atomic<uint64_t> sNextId{ 1 };
+        const uint64_t Id = sNextId++;
         uint16_t CharacterId = 0;
         uint16_t Depth = 0;
         FlashMatrix Matrix;
@@ -128,6 +135,9 @@ public:
         // colour squares: the couture colour as a diagonal corner). RGBA8 like Vertex2D, alpha 0 = none.
         uint32_t CornerColor = 0;
         std::unique_ptr<Clip> pClip; // sprite instances
+        // Button instances: the members a script writes on the button by name
+        // (slider.button.onPress = function ...), made on first use.
+        std::shared_ptr<Object> pButtonObject;
     };
 
     struct CaseInsensitiveLess {
@@ -308,6 +318,18 @@ public:
     // track ring and its label with alpha 0; the retail exe fades them in).
     bool setInstanceAlpha( const std::string &clipPath, uint16_t depth, float alphaPercent );
     bool sendMouseRelease( float screenX, float screenY );
+    // The mouse as the movies expect it: the button transitions of
+    // DefineButton2 (roll over / out, press, release, release outside), the
+    // handlers a script puts on a named button (onPress, onRelease...) and
+    // startDrag. Backbuffer pixels; call it every frame the movie has the
+    // mouse. A pointer at rest changes nothing, so it does not take the
+    // selection back from the keys. True when the pointer is on a button.
+    bool updateMouse( float screenX, float screenY, bool bMoved, bool bPressed, bool bReleased );
+    // Where updateMouse last saw the pointer (stage px, as getClipStagePosition).
+    void getMouseStagePosition( float &outX, float &outY ) const {
+        outX = mouseStage[0];
+        outY = mouseStage[1];
+    }
     // Stage coordinates (px) of a clip's world transform (parents included),
     // e.g. hit tests against the mouse: y 120..840 is the visible 16:9 band.
     bool getClipStagePosition( const std::string &clipPath, float &outX, float &outY ) const;
@@ -353,6 +375,19 @@ private:
     std::map<std::string, Value, CaseInsensitiveLess> globals;
     FSCommandCallback fsCommandCallback;
     int32_t actionDepth;
+    // updateMouse: Instance::Id (0 = none) of the button under the pointer, of
+    // the button that holds the press and of the clip a script drags
+    // (startDrag). A timeline may drop them any time and a new object may get
+    // the same address, so no pointer is kept.
+    uint64_t mouseOverId = 0;
+    uint64_t mousePressedId = 0;
+    uint16_t mousePressedCharacter = 0;
+    bool bMouseHeldInside = false;
+    uint64_t dragId = 0;
+    float mouseStage[2] = { 0.0f, 0.0f };
+    float dragOffset[2] = { 0.0f, 0.0f };
+    bool bDragConstrained = false;
+    float dragBounds[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // left, top, right, bottom
     uint32_t maskLevel = 0; // nesting of the masks being drawn
     uint32_t maskDrawing = 0;
 
@@ -400,6 +435,20 @@ private:
 
     bool sendKeyToClip( Clip &clip, uint8_t swfKey );
     bool sendMouseToClip( Clip &clip, const FlashMatrix &matrix, float stageX, float stageY );
+    struct ButtonHit {
+        Clip *pOwner = nullptr;
+        Instance *pInstance = nullptr;
+    };
+    bool findButtonAt( Clip &clip, const FlashMatrix &matrix, float stageX, float stageY, ButtonHit &outHit );
+    // The object with this number and the clip that holds it; empty when it is
+    // gone (or the number is 0).
+    ButtonHit findInstance( Clip &clip, uint64_t id );
+    bool isClipAlive( Clip &clip, const Clip *pWanted ) const;
+    // transition: one condition bit of BUTTONCONDACTION.
+    void fireButton( const ButtonHit &button, uint16_t transition );
+    void callHandler( const Value &function, Value &object, Clip *pFallbackScope );
+    void screenToStage( float screenX, float screenY, float &outX, float &outY ) const;
+    void updateDrag( float stageX, float stageY );
     void stageRect( float &x0, float &y0, float &width, float &height ) const;
 
     // Rendering

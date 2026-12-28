@@ -42,6 +42,7 @@ constexpr size_t kMaxBookmarks = 32; // the dev build's "my spots" cap (docs/re/
 namespace {
 constexpr float kMapWidth = 1280.0f; // the flat map is laid out on a 16:9 virtual canvas
 constexpr float kMapHeight = 720.0f;
+constexpr float kMenuX = 860.0f, kMenuY = 250.0f, kMenuWidth = 360.0f, kMenuRowHeight = 46.0f; // the OK menu
 constexpr float kStageWidth = 1280.0f; // MAP.vmf's stage (the 16:9 band is y 120..840)
 constexpr float kStageHeight = 960.0f;
 // Stage px <-> the 1280x720 map canvas, through the UI layout mapping (the
@@ -737,9 +738,9 @@ void MapScreen::draw( Renderer2D &renderer ) {
         auto rgba = []( uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255 ) { return r | ( g << 8 ) | ( b << 16 ) | ( a << 24 ); };
         renderer.begin( 1280.0f, 720.0f );
         if ( bMenuOpen ) {
-            const float rowHeight = 46.0f;
-            const float w = 360.0f, h = 24.0f + rowHeight * static_cast<float>( menuRows.size() );
-            const float x0 = 860.0f, y0 = 250.0f;
+            const float rowHeight = kMenuRowHeight;
+            const float w = kMenuWidth, h = 24.0f + rowHeight * static_cast<float>( menuRows.size() );
+            const float x0 = kMenuX, y0 = kMenuY;
             renderer.drawRect( Rect2D( x0, y0, w, h ), rgba( 14, 18, 24, 235 ) );
             renderer.drawRectOutline( Rect2D( x0, y0, w, h ), 2.0f, rgba( 200, 200, 200 ) );
             for ( size_t i = 0; i < menuRows.size(); i++ ) {
@@ -831,6 +832,30 @@ void MapScreen::menuMove( int32_t step ) {
     if ( menuSelection != previous ) {
         PlayFrontEndCue( "move" );
     }
+}
+
+// The pointer on the 1280 x 720 canvas.
+static void MouseOnCanvas( float &outX, float &outY ) {
+    const float backbufferWidth = Max( static_cast<float>( gpRender->getBackbufferWidth() ), 1.0f );
+    const float backbufferHeight = Max( static_cast<float>( gpRender->getBackbufferHeight() ), 1.0f );
+    float x0 = 0.0f, y0 = 0.0f, width = 1.0f, height = 1.0f; // shares of the window
+    GetUiCanvasRect( backbufferWidth, backbufferHeight, x0, y0, width, height );
+    outX = ( gpInput->getMouseX() / backbufferWidth - x0 ) / Max( width, 1e-6f ) * kMapWidth;
+    outY = ( gpInput->getMouseY() / backbufferHeight - y0 ) / Max( height, 1e-6f ) * kMapHeight;
+}
+
+bool MapScreen::menuMouse() {
+    if ( !bMenuOpen || !( gpInput->wasMouseMoved() || gpInput->wasMouseClicked() ) ) {
+        return false;
+    }
+    float x = 0.0f, y = 0.0f;
+    MouseOnCanvas( x, y );
+    const int32_t row = static_cast<int32_t>( floorf( ( y - kMenuY - 12.0f ) / kMenuRowHeight ) );
+    if ( x < kMenuX || x > kMenuX + kMenuWidth || row < 0 || row >= static_cast<int32_t>( menuRows.size() ) ) {
+        return false;
+    }
+    menuMove( row - menuSelection );
+    return gpInput->wasMouseClicked();
 }
 
 bool MapScreen::menuAccept() {
@@ -1053,16 +1078,28 @@ int32_t MapScreen::takeZoomStep( float deltaTime ) {
                            gpInput->getAnalog( eInputAction::IA_CarBrake ), zoomHoldTime );
         }
     }
-    if ( wheel > 0.0f ) {
-        step = 1;
-    } else if ( wheel < 0.0f ) {
-        step = -1;
+    // A trackpad sends a scroll as many small parts of a notch, and goes on for a moment after the fingers leave it:
+    // one step per whole notch and not more than one in 0.25 s, or a single swipe runs through all four levels.
+    wheelTimer = Max( 0.0f, wheelTimer - deltaTime );
+    wheelIdle = wheel == 0.0f ? wheelIdle + deltaTime : 0.0f;
+    wheelNotches = wheelIdle > 0.3f ? 0.0f : wheelNotches + wheel;
+    bWheelStep = false;
+    if ( wheelTimer <= 0.0f && std::fabs( wheelNotches ) >= 1.0f ) {
+        step = wheelNotches > 0.0f ? 1 : -1;
+        bWheelStep = true;
+        wheelNotches = 0.0f;
+        wheelTimer = 0.25f;
+    } else if ( wheelTimer > 0.0f ) {
+        wheelNotches = 0.0f;
     }
     // LT / RT (the game's CAR_ACCEL / CAR_BRAKE triggers; Up / Down on the
     // keyboard) are analog: getAnalog() is the only way to see them, and
     // wasPressed() never fires for an axis.
-    const bool bIn = gpInput->getAnalog( eInputAction::IA_CarAccel ) > 0.5f;
-    const bool bOut = gpInput->getAnalog( eInputAction::IA_CarBrake ) > 0.5f;
+    // The arrow keys are accelerate / brake and menu up / down at the same time: here they move the cursor, and only
+    // the other keys of the pedals (W / S) zoom. Without this Down on the whole island starts the credits.
+    const bool bArrows = gpInput->isDown( eInputAction::IA_MenuUp ) || gpInput->isDown( eInputAction::IA_MenuDown );
+    const bool bIn = !bArrows && gpInput->getAnalog( eInputAction::IA_CarAccel ) > 0.5f;
+    const bool bOut = !bArrows && gpInput->getAnalog( eInputAction::IA_CarBrake ) > 0.5f;
     if ( bIn || bOut ) {
         const bool bSame = ( bIn && bZoomInHeld ) || ( bOut && bZoomOutHeld );
         if ( !bSame ) {
@@ -1097,7 +1134,7 @@ void MapScreen::updateIslandView( float deltaTime ) {
     // island, then three tilted 3D views. LT / RT (accel / brake keys) or the
     // wheel step one level; a step zooms to the cursor.
     const int32_t step = takeZoomStep( deltaTime );
-    if ( step < 0 && zoomLevel == 0 ) {
+    if ( step < 0 && zoomLevel == 0 && !bWheelStep ) { // (not on the wheel: a scroll goes too far too easily)
         // The retail easter egg: zooming out past the furthest level rolls the
         // credits over the map (owner report: it reads as the game hanging -
         // the map dims, only a small Back hint stays, and the roll runs
@@ -1158,6 +1195,71 @@ void MapScreen::updateIslandView( float deltaTime ) {
         const float panStep = 0.5f * kMapHeight / mapScale * deltaTime;
         center.x = Clamp( center.x + panX * panStep, 0.0f, extentX );
         center.z = Clamp( center.z + panY * panStep, 0.0f, extentZ );
+    }
+    updateMouse();
+}
+
+void MapScreen::updateMouse() {
+    float previousX = mouseX, previousY = mouseY;
+    MouseOnCanvas( mouseX, mouseY );
+    // The tab row and the prompt bar are not the map. The movie gets the pointer only (hover): its own buttons would
+    // run Back and OK a second time, and open the filter panel, which the game does not have yet.
+    const bool bOnTabs = mouseY < 118.0f, bOnBar = mouseY > kMapHeight - 105.0f;
+    if ( isUiShown() && ( bOnTabs || bOnBar || bMouseOnFrame ) ) {
+        player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), gpInput->wasMouseMoved(), false, false );
+    }
+    bMouseOnFrame = bOnTabs || bOnBar;
+    if ( isUiShown() && bMouseOnFrame && gpInput->wasMouseClicked() ) {
+        float stageX = 0.0f, stageY = 0.0f, x = 0.0f, y = 0.0f;
+        player.getMouseStagePosition( stageX, stageY );
+        const auto isOn = [&]( const char *pGlyph ) {
+            return player.getClipStagePosition( pGlyph, x, y ) && stageX > x - 25.0f && stageX < x + 90.0f &&
+                   std::fabs( stageY - y ) < 28.0f;
+        };
+        if ( bOnBar ) {
+            bMouseAccept = isOn( "/help/txt/a_" );
+            bMouseBack = !bMouseAccept && isOn( "/help/txt/b_" );
+        } else if ( !bContest && !isCardExtended() && player.getClipStagePosition( "/presets", x, y ) ) {
+            const int32_t tab = static_cast<int32_t>( floorf( ( stageX - x - 124.75f ) / 63.0f + 0.5f ) ); // bt_0 .. bt_5 [DATA]
+            if ( tab >= 0 && tab <= 5 && tab != currentTab && std::fabs( stageY - y - 108.0f ) < 30.0f ) {
+                player.setVariableNumber( "/presets:num_ic_tmp", tab );
+                player.invoke( "/presets", "Clic", {} );
+            }
+        }
+    }
+    if ( !isUiShown() || isCardExtended() || bContest || ( bMouseOnFrame && !bMouseHeld ) ) {
+        bMouseHeld = false;
+        return;
+    }
+    if ( gpInput->wasMouseClicked() ) {
+        bMouseHeld = true;
+        bMouseDragged = false;
+        mousePressX = previousX = mouseX;
+        mousePressY = previousY = mouseY;
+    }
+    if ( zoomLevel == 0 ) {
+        if ( gpInput->wasMouseMoved() || gpInput->wasMouseClicked() ) {
+            cursorX = Clamp( mouseX, 100.0f, kMapWidth - 100.0f );
+            cursorY = Clamp( mouseY, 120.0f, kMapHeight - 110.0f );
+        }
+    } else if ( bMouseHeld ) {
+        if ( std::fabs( mouseX - mousePressX ) + std::fabs( mouseY - mousePressY ) > 8.0f ) {
+            bMouseDragged = true;
+        }
+        if ( bMouseDragged ) {
+            center.x = Clamp( center.x - ( mouseX - previousX ) / mapScale, 0.0f, extentX );
+            center.z = Clamp( center.z - ( mouseY - previousY ) / mapScale, 0.0f, extentZ );
+        }
+    }
+    if ( bMouseHeld && gpInput->wasMouseReleased() ) {
+        bMouseHeld = false;
+        const float dx = mouseX - cursorX, dy = mouseY - cursorY;
+        if ( zoomLevel == 0 || ( !bMouseDragged && dx * dx + dy * dy < 40.0f * 40.0f ) ) {
+            bMouseAccept = true;
+        } else if ( !bMouseDragged ) {
+            center.x = Clamp( center.x + dx / mapScale, 0.0f, extentX );
+            center.z = Clamp( center.z + dy / mapScale, 0.0f, extentZ );
+        }
     }
 }
 

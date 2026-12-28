@@ -4,6 +4,7 @@
 
 #include "core/xmb.h"
 #include "flash/flash_player.h"
+#include "input/gs_input.h"
 #include "system/cmd_line.h"
 
 #include <cstdint>
@@ -130,6 +131,18 @@ std::string ResolveCommand( const std::string &action ) {
             return pad;
         }
     }
+#if defined( __APPLE__ )
+    // The file names the keys in French ([ENTREE], [MAJ]), and on the numpad a
+    // laptop does not have: the key the action is on now, by its own label.
+    // The sticks have no key map entry: what does the same without a pad.
+    const std::string label = action == "LEFT_PAD"    ? std::string( "W A S D" )
+                              : action == "RIGHT_PAD" ? std::string( "Mouse" )
+                              : gpInput != nullptr    ? gpInput->getActionKeyLabel( action )
+                                                      : std::string();
+    if ( !label.empty() ) {
+        return "#color:ff6600#[" + label + "]#endcolor#";
+    }
+#endif
     auto &map = MutableKeyMap();
     auto it = map.find( action );
     if ( it == map.end() || it->second.empty() ) {

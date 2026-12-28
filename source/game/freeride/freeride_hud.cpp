@@ -2171,6 +2171,10 @@ void FreeRideHud::tick( float deltaTime, const State &newState ) {
     // Zone: the cruisingzones.bin polygon under the car, named by the
     // DBCruisingZones rows [DATA]; outside every polygon the last zone stays.
     const CruisingZones &zones = GetCruisingZones();
+    if ( zoneIsland != zones.getIsland() ) {
+        zoneIsland = zones.getIsland(); // travelled: the last island's area does not stay
+        zoneIndex = 0;
+    }
     const int32_t zone = zones.find( state.CarX, state.CarZ );
     if ( zone >= 0 ) {
         zoneIndex = zone + 1;
@@ -2187,9 +2191,13 @@ void FreeRideHud::tick( float deltaTime, const State &newState ) {
             // An island mod without a cruisingzones.bin (Hong Kong, Eden) names itself; the hardcoded
             // Ibiza Area 1 stays only for the original islands.
             const std::string &modIsland = zones.getIsland();
-            if ( modIsland == "hongkong" ) {
+            if ( modIsland == "casino" ) {
+                // The casino island has no cruisingzones.bin and no DBCruisingZones row [DATA]: its name is
+                // the string "Casino" and there is no area number (drawZone) [INF].
+                zoneName = LocStr( 4172, "Casino" );
+            } else if ( modIsland == "hongkong" ) {
                 zoneName = "Hong Kong Island";
-            } else if ( !modIsland.empty() && modIsland != "ibiza" && modIsland != "hawai" && modIsland != "casino" ) {
+            } else if ( !modIsland.empty() && modIsland != "ibiza" && modIsland != "hawai" ) {
                 zoneName = modIsland;
                 zoneName[0] = static_cast<char>( toupper( static_cast<unsigned char>( zoneName[0] ) ) );
             } else {
@@ -3211,9 +3219,11 @@ void FreeRideHud::drawZone( Renderer2D &renderer ) {
         c = static_cast<char>( toupper( static_cast<unsigned char>( c ) ) );
     }
     renderer.drawText( pFont, islandLabel.c_str(), 1151.0f, 54.0f, 12.0f, Rgba( 255, 255, 255 ), eTextAlign::TA_Center );
-    char number[8];
-    snprintf( number, sizeof( number ), "%d", zoneIndex );
-    renderer.drawText( pFont, number, 1151.0f, 66.0f, 32.0f, Rgba( 255, 255, 255 ), eTextAlign::TA_Center );
+    if ( GetCruisingZones().getCount() > 0 ) { // an island without areas has no number
+        char number[8];
+        snprintf( number, sizeof( number ), "%d", zoneIndex );
+        renderer.drawText( pFont, number, 1151.0f, 66.0f, 32.0f, Rgba( 255, 255, 255 ), eTextAlign::TA_Center );
+    }
     renderer.drawRect( Rect2D( 1022.0f, 112.0f, 156.0f, 24.0f ), Rgba( 0, 0, 0, 140 ) );
     renderer.drawText( pFont, zoneName.c_str(), 1030.0f, 114.0f, 17.0f, Rgba( 255, 255, 255 ) );
 }

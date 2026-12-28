@@ -36,6 +36,7 @@ void WalkController::update( float deltaTime, bool bInputEnabled ) {
         return;
     }
     // Look: mouse (relative motion) and right stick.
+    gpInput->captureMouse();
     // OpenTDU2's camera frame puts the screen right at -X for forward +Z
     // (EdenSceneView: right-handed), so turning right decreases the yaw.
     yaw -= gpInput->getMouseDeltaX() * kMouseRadiansPerPixel + gpInput->getRightStickX() * kCamSpeedMax * deltaTime;
