@@ -2668,6 +2668,13 @@ void EdenRenderer::recordDrawImpl( const EdenMesh &mesh, const EdenMaterial &mat
     packet.VertexOffset = mesh.VertexOffset;
     numDrawCalls++;
     triangleCountTotal += mesh.IndexCount / 3;
+    // -logbigdraws <frame>: every draw of more than 20,000 triangles in that frame.
+    static const int32_t bigDrawFrame = CmdLine::GetArgInt( "-logbigdraws", -1 );
+    if ( bigDrawFrame >= 0 && pDevice->getFrameNumber() == static_cast<uint64_t>( bigDrawFrame ) &&
+         mesh.IndexCount > 60000 ) {
+        OTDU_LOG_INFO( "[bigdraw] %u triangles, material '%s', %s at %.0f %.0f %.0f\n", mesh.IndexCount / 3,
+                       material.Name.c_str(), pProgram->Name.c_str(), world.m[3][0], world.m[3][1], world.m[3][2] );
+    }
     // -logdrawfamilies: every 120 frames, the draws by shader family and how
     // many distinct (mesh, material) pairs they are - the instancing potential
     // (docs/PERF_PLAN.md 0a).
