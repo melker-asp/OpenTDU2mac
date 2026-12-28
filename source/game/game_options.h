@@ -83,8 +83,14 @@ struct GameOptions {
     // Advanced graphics page (AdvancedGraphics): not part of the retail
     // options, written to options.ini too.
     // Quality profile (OpenTDU2): 0 Custom, 1 High, 2 Medium, 3 Low,
-    // 4 Steam Deck, 5 Legion Go, 6 60 fps. Picking one applies its preset to
+    // 4 Steam Deck, 5 Legion Go, 6 60 fps, 7 Mac (the default on macOS; in the
+    // menu there only). Picking one applies its preset to
     // the rows below; editing any other row makes it Custom (game_options.cpp).
+#if defined( __APPLE__ )
+    static constexpr int32_t kNumProfiles = 8;
+#else
+    static constexpr int32_t kNumProfiles = 7;
+#endif
     int32_t QualityProfile = 0;
     int32_t RenderScale = 100;   // % of the window size the 3D scene renders at (50..200)
     int32_t Upscaler = 0;        // eUpscaler: 0 bilinear, 1 bicubic (Catmull-Rom), 2 AMD FSR 1.0, 3 AMD FSR 3, 4 Intel XeSS (needs a restart: the device is made with its requirements)
@@ -180,7 +186,7 @@ int32_t EffectiveWindowMode();
 // Pushes the video options to the window / swapchain / LOD config.
 void ApplyVideoOptions();
 // Applies a quality profile (1 High, 2 Medium, 3 Low, 4 Steam Deck,
-// 5 Legion Go, 6 60 fps) to the advanced graphics rows; 0 (Custom) leaves
+// 5 Legion Go, 6 60 fps, 7 Mac) to the advanced graphics rows; 0 (Custom) leaves
 // them alone. -profile <name> applies one for a run (point 6 of
 // docs/PERF_PLAN.md).
 void ApplyQualityProfile( GameOptions &options, int32_t profile );

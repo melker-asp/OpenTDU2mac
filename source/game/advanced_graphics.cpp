@@ -54,8 +54,8 @@ std::string PromptsName( int32_t value ) {
     return kNames[Clamp( value, 0, 3 )];
 }
 std::string ProfileName( int32_t value ) {
-    static const char *const kNames[] = { "Custom", "High", "Medium", "Low", "Steam Deck", "Legion Go", "60 fps" };
-    return kNames[Clamp( value, 0, 6 )];
+    static const char *const kNames[] = { "Custom", "High", "Medium", "Low", "Steam Deck", "Legion Go", "60 fps", "Mac" };
+    return kNames[Clamp( value, 0, GameOptions::kNumProfiles - 1 )];
 }
 std::string UnitsName( int32_t value ) {
     return value == 1 ? "mph / miles (imperial)" : "km/h / km (metric)";
@@ -82,7 +82,7 @@ std::string ReflectionsName( int32_t value ) {
 }
 
 const Row kRows[] = {
-    { "Quality profile", &GameOptions::QualityProfile, 0, 6, 1, ProfileName,
+    { "Quality profile", &GameOptions::QualityProfile, 0, GameOptions::kNumProfiles - 1, 1, ProfileName,
       "One preset for the whole engine. Steam Deck and Legion Go also set the window to their panel size; "
       "60 fps keeps the full resolution but drops the sun shadows and the moving water reflection. High is "
       "the retail look. Editing any row below makes it Custom." },
