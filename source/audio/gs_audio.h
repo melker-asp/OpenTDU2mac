@@ -202,6 +202,14 @@ private:
     bool bSpatialEnabled = true;
     bool bLogVoices = false;
     float logTimer = 0.0f;
+    // -logaudio: the level of the finished mix, one log line per second.
+    bool bLogLevel = false;
+    float levelTimer = 0.0f;
+    float levelPeak = 0.0f;       // audio thread, under the mutex
+    double levelSquares = 0.0;
+    uint64_t levelSamples = 0;
+    float levelOutPeak = 0.0f; // after limitPeaks
+    float limiterGain = 1.0f;
     uint64_t lastTickNs = 0;
 
     mutable std::mutex mutex;
@@ -218,6 +226,7 @@ private:
     void loadSetup();
     void computeVoice( Voice &voice ) const;
     void mixLocked( float *pOut, int32_t numFrames );
+    void limitPeaks( float *pSamples, int32_t numFrames );
     Voice *findVoice( VoiceHandle handle );
     const Voice *findVoice( VoiceHandle handle ) const;
 

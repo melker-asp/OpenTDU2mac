@@ -5,6 +5,7 @@
 #include "core/path_utf8.h"
 
 #include "system/cmd_line.h"
+#include "system/platform_mac.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
@@ -80,6 +81,14 @@ bool GSFile::findGameRoot() {
             basePath = basePath.parent_path();
         }
     }
+#if defined( __APPLE__ )
+    // Then the folder picked in an earlier start, and the installed Steam games.
+    if ( const std::filesystem::path saved = PlatformMac::GetSavedGameFolder(); !saved.empty() ) {
+        candidates.push_back( saved );
+    }
+    const std::vector<std::filesystem::path> steamFolders = PlatformMac::FindSteamGameFolders();
+    candidates.insert( candidates.end(), steamFolders.begin(), steamFolders.end() );
+#endif
 
     for ( const auto &candidate : candidates ) {
         if ( HasBankFolder( candidate ) ) {
@@ -87,6 +96,13 @@ bool GSFile::findGameRoot() {
             return true;
         }
     }
+#if defined( __APPLE__ )
+    // Started from the Finder: nobody sees the log, so ask.
+    if ( PlatformMac::IsAppBundle() ) {
+        gameRoot = PlatformMac::ChooseGameFolder( HasBankFolder );
+        return !gameRoot.empty();
+    }
+#endif
     return false;
 }
 
@@ -132,6 +148,10 @@ bool GSFile::initialize( TestDriveGameInstance *pInstance ) {
         OTDU_LOG_ERROR(
             "Could not find the TDU2 game folder (a folder containing "
             "Euro/Bnk). Use '-game <path>' or set OTDU2_GAME_DIR.\n" );
+#if defined( __APPLE__ )
+        OTDU_LOG_ERROR( "Steam in a CrossOver bottle and the Steam app of this Mac were searched too: "
+                        "is the game installed there?\n" );
+#endif
         return false;
     }
     OTDU_LOG_INFO( "Game root: '%s'\n", gameRoot.string().c_str() );

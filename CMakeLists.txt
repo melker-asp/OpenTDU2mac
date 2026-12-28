@@ -28,6 +28,11 @@ option( OTDU_ENABLE_D3D12 "Build the Direct3D 12 backend (device + swapchain)" O
 option( OTDU_ENABLE_D3D11 "Build the Direct3D 11 backend (not implemented yet)" OFF )
 option( OTDU_ENABLE_D3D9 "Build the Direct3D 9 backend (not implemented yet)" OFF )
 
+if( APPLE )
+    # Source paths in the program (log calls) without the builder's home folder.
+    add_compile_options( "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" )
+endif()
+
 include( cmake/Dependencies.cmake )
 add_subdirectory( "${OTDU_THIRDPARTY_FOLDER}/dxvk" )
 

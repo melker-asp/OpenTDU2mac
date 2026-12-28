@@ -375,10 +375,33 @@ bool GSInput::initialize( TestDriveGameInstance *pInstance ) {
     bindings[static_cast<size_t>( eInputAction::IA_RadioChannel )].Scancodes.push_back( SDL_SCANCODE_1 );
     bindings[static_cast<size_t>( eInputAction::IA_RadioVolLess )].Scancodes.push_back( SDL_SCANCODE_2 );
     bindings[static_cast<size_t>( eInputAction::IA_RadioVolMore )].Scancodes.push_back( SDL_SCANCODE_3 );
+#if defined( __APPLE__ )
+    // The game has the in-car menu on the numpad (4 / 6 / 8 / 2), which no Mac
+    // laptop has: J / L / I / K sit the same way and no other action uses them.
+    // The main-row 4 is the key the door tip already names.
+    const std::pair<eInputAction, SDL_Scancode> kLaptopKeys[] = {
+        { eInputAction::IA_AccessoriesLeft, SDL_SCANCODE_J },  { eInputAction::IA_AccessoriesLeft, SDL_SCANCODE_4 },
+        { eInputAction::IA_AccessoriesRight, SDL_SCANCODE_L }, { eInputAction::IA_AccessoriesUp, SDL_SCANCODE_I },
+        { eInputAction::IA_AccessoriesDown, SDL_SCANCODE_K },
+    };
+    for ( const auto &key : kLaptopKeys ) {
+        bindings[static_cast<size_t>( key.first )].Scancodes.push_back( key.second );
+    }
+#endif
     // The Driving Controls page's save (controls.ini beside options.ini)
     // overrides the defaults (the file is optional).
     if ( gpFile != nullptr ) {
         LoadControls( gpFile->getUserDataFolder() / "controls.ini" );
+    }
+    if ( CmdLine::HasArg( "-logkeymap" ) ) {
+        // The table in use, extras and controls.ini included.
+        for ( const ActionName &entry : kActionNames ) {
+            std::string keys;
+            for ( int32_t scancode : bindings[static_cast<size_t>( entry.Action )].Scancodes ) {
+                keys += std::string( " [" ) + SDL_GetScancodeName( static_cast<SDL_Scancode>( scancode ) ) + "]";
+            }
+            OTDU_LOG_INFO( "Keys: %s =%s\n", entry.pName, keys.c_str() );
+        }
     }
     return true;
 }
