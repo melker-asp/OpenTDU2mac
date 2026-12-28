@@ -4529,7 +4529,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                     // last race: the port completes a championship only when every race is won, so it is 1st
                     // [INF: no championship points table is kept].
                     const char *pClass = VehicleClassName( pChampionship->VehicleCategory[0] );
-                    if ( pClass != nullptr && pClass[0] != '\0' && ChampionshipFamily( *pChampionship ) != "cup" ) {
+                    const bool bCup = ChampionshipFamily( *pChampionship ).compare( 0, 3, "cup" ) == 0; // "cup_h": Hawaii's second
+                    if ( pClass != nullptr && pClass[0] != '\0' && !bCup ) {
                         // Rank by the points summed over the championship's races; a race with no opponents
                         // (time attack, speedtrap) scores 10 for the player and nothing for the others [INF].
                         std::map<std::string, int32_t> totals;
@@ -4559,7 +4560,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                             AwardSkillEvent( ( std::string( "RACING_CHAMP_" ) + kMedals[m] + "_" + suffix ).c_str() );
                         }
                     }
-                    if ( ChampionshipFamily( *pChampionship ) == "cup" ) {
+                    if ( bCup ) {
                         pCupWon = pChampionship;
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
