@@ -86,7 +86,7 @@ the goal or use `-autodrive`, `-licensewarp` and `-licenseforce`.
 | A race | placing against opponents | `R` races: the place gives points, the podium gets the prize; `T` races: the time. Then the pages of RESULTS.vmf: result, table, points, menu | `race_inventory_mac.md` 2-4: one of each driven to the finish (8th of 8, too slow), wins only warped | works |
 | `S` races (speed) | a speed score | points above the file's minimum speed, a goal inside the time | `race_inventory_mac.md` 2-3; wins only with `-licensespeed` | works; the points per second are `[INF]` |
 | `A` races (speedtrap) | a score at the traps | the average over the radars against 7 opponents | `race_inventory_mac.md` 2-3; no whole race driven, wins only warped | works; the opponents' speeds are `[INF]` |
-| Championship intro / podium | CINE kinds 8..0x17, 0x18..0x27 `[CODE]` | the end scenes play; the intros do not | section 9.5 | the intros are missing, does not stop |
+| Championship intro / podium | CINE kinds 8..0x17, 0x18..0x27 `[CODE]` | the 17 intros play before the first race of their championship, the end scenes after the last | sections 9.5 and 9.6 | works |
 | Duel | after the championship of the class | the same; scene, race, reward car | `-duelnow C4 -licenseforce pass`: `C_DUEL_C4H_INTRO`, `race duelc4a result Passed  1st of 2`, `Duel won against Miami Harris`, `C_DUEL_C4H_WIN`, back in the drive | works |
 | Ibiza cup | after every championship | opens when all are complete; its end plays C_WIN_CUP_1 | with every race passed: `'Cup : Ibiza area 1' ... open`; last race: `championship 'Cup : Ibiza area 1' complete (+$1000000)`, achievement 'King of Ibiza' | works |
 | Hawaii cups | two cups, the second is the end of the game | the same rules, `[INF]`; each has its scene | section 9.1; the first cup's races ended with a win (warped), the second's races not run | partly tested |
@@ -111,7 +111,6 @@ Estimates are for one agent session with testing; all of them need somebody to l
 
 | piece | where in the port | data / code | estimate |
 |---|---|---|---|
-| Championship intros | a `CinViewerRequest` as `playChampionshipScene` | kinds 8..0x17: `asphalt/sta_a1 a3 a4 a5 a6 a7_a2`, `offroad/stb_b3 b4`, `classic/stc_c3 c4` (+ `_high`), `cups/cup_*`; the spots are in 0xd60470 (EPH_L3A for A3, EPH_L5Y for A4, ECH_IA for A6, ECDC_ITAL for C3, EHD_B for C4 ...), some are searched by type | 0.5 - 1 day |
 | Airport from level 10 | `phone_calls.cpp`, the airport spot | HAWAI_CALL rule | 1 - 2 hours, but it closes something that is open today: the owner decides |
 | Online casino modes, clubs | - | casino_spec 8 | large, needs a server |
 
@@ -191,9 +190,39 @@ CINE kind 0x2d (0xd5f26f picks the cinematic, 0xd61131 the spot) `[CODE]`, bank 
 ### 9.5 Schools and championships
 
 - First visit to a school: kinds 5 / 6 / 7 = `*_firstintro.bnk` with the school's room `interior/irs_<x>.bnk` (0xd605ba) `[CODE]`.
-  Run in 3D at ERS_C, 45.5 s; ERS_A and ERS_B were not run. The player presses enter once more to go in.
+  Run in 3D at ERS_A, ERS_B and ERS_C. The player presses enter once more to go in.
 - End of a championship, at the class's school (0xd5f0b0) `[CODE]`: 1st = C_A7_WIN_TESS, C_A3_WIN_STUART, C_B4_WIN_RYAN,
   C_C4_WIN_MIAMI, else a numbered win (C_ASPHALT_01..07, C_DIRT_01..03, C_CLASSIC_01..03); 2nd / 3rd = `_PODIUM_`, else `_LOOSE_`.
   Run: C_C4_WIN_MIAMI, C_ASPHALT_07, C_DIRT_02 (3D). The podium and lose scenes were not run.
 
 New test flags: `-cinfail`, `-hawaitime s`, `-noflightcine`, `-noinstallfrog`, `-noschoolintro`.
+
+### 9.6 Championship intros
+
+`GMFreeRide::playChampionshipIntro`, table `kChampionshipIntros` in `gm_freeride.cpp`.
+
+- CINE kinds 8..0xe = A1..A7, 0xf..0x13 = B1..B5, 0x14..0x17 = C1..C4, 0x2c = the cups. The bank and the spot of each come from
+  0xd60460, the name from 0xd5f380: `C_<class>`, with `H` for the second championship of the class, `C_CUP_IBIZA1`,
+  `C_CUP_HAWAI1` / `2` `[CODE]`. The A classes have no `H` scene `[DATA]`: those championships start without one.
+- When: once per profile, before the first race that is started while no race of the championship is passed `[INF: the caller is
+  not readable]`. The profile keeps `phone_state_ChampIntro<first race>`. The race starts after the scene, on its own grid.
+- Cars: every `Entity__CinCar` of the bank (`CIN_CAR`, `CIN_CAR_001`..`008` in the first Hawaii cup, `CIN_CAR_MIAMI` beside the
+  player's own `PLAYER_CAR` in C3H) `[DATA]`. A bank without one gets no car.
+- A camera mounted in the car (C_B4 `B5_CAM_Plan_03`, C_A5 `CAM_Plan_06_TEST`): the Position track is parented and the first dword
+  of the Heading track is 0xffffffff; then both tracks are points in the frame of `CIN_CAR`, where the camera is and what it looks
+  at `[DATA]`, the car as the parent `[INF: the only one that fits]`.
+- `avm<n>:<car>` messages: 3 and 4 = in the driver seat (Stuart in C_A1, Tess at the end of C_A5), 1 = on foot, 2 = on the actor's
+  own tracks, which already place it in the car `[INF: from the scenes; the handler is ENC]`.
+- `stb_b5_ryan_npc` and `stb_b5_chris_npc` are the only avatar clips of these banks with a track for the bone `ROOT` (kind 0x12,
+  constant (-11.41, 0.16, 14.33)). Applied, the brothers stood 15 - 19 m away. The skeleton root now stays at the actor `[INF]`.
+- Two cup scenes are authored below the ground of their spot: C_CUP_IBIZA1 by 3.9 - 4.2 m (in the sea), C_CUP_HAWAI2 by 1.6 - 2.2 m
+  (under the asphalt between the tennis courts) `[DATA: measured against the collision]`. They are raised by 3.9 m and 1.78 m, and
+  each character is then put on the ground `[INF: how the original does it is not known]`.
+
+Run in 3D, 12 pictures of each scene looked at: all 17 play to their end and the first race starts after them. Through the menu
+(C4, no 3D): the first start plays the scene, the second start on the same save does not, Back leaves it, `-cinfail` goes straight
+to the race. Left: in C_B3 Chris swings the guitar through the picture of his face; the visibility keys of `CIN_CAR` (C_B4H,
+C_CUP_IBIZA1) are not read; the time of day of the scenes was fixed by `-clock` in these runs.
+
+Flags: `-champintro <A7 | B4H | CUP_IBIZA1 ...>` plays one, `-nochampintro` turns them off, `-logpnjat` prints where the
+characters are and how far the ground is from their feet.

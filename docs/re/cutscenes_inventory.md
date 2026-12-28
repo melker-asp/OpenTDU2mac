@@ -131,7 +131,7 @@ it should print players name"*.
   back `C_CASINO_DEPARTURE` -> `C_IBIZA_ARRIVAL` -> FREERIDE (`casino_spec.md` 10, `CinViewerRequest::After`).
 - Races: `asphalt/` `sta_a1 a3 a4 a5 a6 a7_a2`, `sta_duels`, `sta_firstintro`, `sta_winloosepodium`; `classic/` `stc_c3 c4 (+_high)`, `stc_duels`,
   `stc_firstintro`, `stc_winloosepodium`; `offroad/` `stb_b3 b4 (+_high)`, `stb_duels`, `stb_firstintro`, `stb_winloosepodium`; `cups/` `cup_hawai1`, `cup_hawai2`,
-  `cup_ibiza1`, `cup_win`: race intros and podiums per class (needs the races).
+  `cup_ibiza1`, `cup_win`: race intros and podiums per class, in the game (`story_walkthrough_mac.md` 9.5, 9.6).
 
 ## Effort `[INF]`
 - **C_MEETING_TESS**: one new class like `FadeFreeride` with two actors (the player avatar asleep in the car, Tess), 2 props, 16 shots + per-shot weather

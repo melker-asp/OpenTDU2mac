@@ -4,6 +4,32 @@ One directory, one repo, one agent at a time (`WORKSPACES.md`): **every agent
 appends its entry at the top of this file**, newest first, in the
 
 
+## Session 2026-12-28 (fourth), the championship intros (`mac/spelbar`, fork melker-asp)
+
+Task: the scene before each championship, listed as missing after the round-two test. All 17 scenes in the data play now.
+
+### What changed
+- `gm_freeride.{h,cpp}` - `playChampionshipIntro`: the table of banks and spots (0xd60460), once per profile, then the race it was
+  asked for. New flags `-champintro <class>`, `-nochampintro`.
+- `gm_cin_viewer.{h,cpp}` - `CinViewerRequest::bBankCars` (every car of the bank) and `SceneLift` (two cup scenes are authored
+  below our ground).
+- `cinematic_scene.{h,cpp}` - cameras mounted in the scene's car.
+- `intro_cinematic.{h,cpp}` - characters in the driver seat (`avm3` / `avm4`), the ROOT track of two clips is ignored, the culling
+  follows the posed body, `-logpnjat`.
+
+### Verified (macOS, Apple M2)
+- docs/re/story_walkthrough_mac.md 9.6: every scene in 3D by picture, the menu path, Back, a scene that cannot load.
+- Older scenes, the build before against this one, 9 pictures each at the same frames: the three school intros, the C4 duel
+  intro, the car wash's drive-in, the character choice. Mean difference below 1 of 255 (the build label differs).
+
+### Ruled out
+- The Hawaii cup scene is not turned the wrong way: no other angle around the villa puts its characters on level ground.
+- The brothers of C_B4 were not only culled: with the culling fixed they were still 15 - 19 m away (the ROOT track).
+
+### Not done / next
+- The visibility keys of the scene cars (`CIN_CAR` in C_B4H and C_CUP_IBIZA1): `IntroCinematic::computeActorCarWorld`.
+- The map's filters, the mouse on the result pages, the warped races with the new road network.
+
 ## Session 2026-12-28 (third), the round-two test and two fixes (`mac/spelbar`, fork melker-asp)
 
 Task: run all the tests of the second round on the Mac, fix what fails.
