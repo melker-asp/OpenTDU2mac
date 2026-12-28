@@ -833,10 +833,13 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         }
     };
     constexpr float kPad = 1.0f; // m, against rounding
-    // The occlusion grid is a few frames old, so a tile that comes into view
-    // can be that late. Beyond this distance that is a sliver of the horizon,
-    // close by it would be a hole in the ground.
-    constexpr float kOccludeDistance = 1000.0f;
+    // The occlusion grid is not asked: it is 2-3 frames old, and at a street
+    // corner a tile it calls hidden can already be in sight. Even beyond 1 km
+    // that was a hole of up to 6,900 of 256,000 pixels for a frame or two
+    // (-terrainholetest). -terrainocclude [m] asks it from that distance on.
+    static const float occludeDistance = CmdLine::HasArg( "-terrainocclude" )
+                                             ? static_cast<float>( Max( 1, CmdLine::GetArgInt( "-terrainocclude", 1000 ) ) )
+                                             : 1e9f;
     const Vector3f camera = renderer.getSceneParams().CameraPosition;
     for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
         const uint32_t first = tiles.First[tile], end = tiles.First[tile + 1];
@@ -853,10 +856,10 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
             skip( first, end );
             continue;
         }
-        // Behind the buildings (main view): far tiles only, see kOccludeDistance.
+        // Behind the buildings (main view), see occludeDistance.
         const float dx = Max( 0.0f, Max( boxMin.x - camera.x, camera.x - boxMax.x ) );
         const float dz = Max( 0.0f, Max( boxMin.z - camera.z, camera.z - boxMax.z ) );
-        if ( dx * dx + dz * dz > kOccludeDistance * kOccludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
+        if ( dx * dx + dz * dz > occludeDistance * occludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
             skip( first, end );
             continue;
         }
