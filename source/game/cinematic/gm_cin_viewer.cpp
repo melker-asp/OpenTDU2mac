@@ -177,6 +177,7 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
     IntroCinematic::Setup setup;
     setup.Bank = request.Bank;
     setup.InteriorBank = request.InteriorBank;
+    setup.bInterior = !request.InteriorBank.empty(); // the avatar light of a room, as when the player walks in it
     if ( CmdLine::HasArg( "-loghouses" ) && gpDatabase != nullptr ) {
         XmbValue dbRoot = gpDatabase->getDocument().getRoot();
         for ( uint32_t i = 0; i < dbRoot.getArraySize( "DBHouse" ); i++ ) {

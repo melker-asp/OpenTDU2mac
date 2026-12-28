@@ -4372,6 +4372,7 @@ void IntroCinematic::loadSets( const XmbDocument &entities ) {
                  interiorEntities.load( pInteriorEntities->pData, pInteriorEntities->Size ) ) {
                 interiorSetStart = sets.size();
                 loadBankModels( interiorBank, interiorHashcodes, interiorEntities, false );
+                loadLights( interiorEntities ); // the room's lamps are in its own bank [DATA]: without them the actors are black
                 OTDU_LOG_INFO( "IntroCinematic: interior %s: %zu models\n", setup.InteriorBank.c_str(),
                                sets.size() - interiorSetStart );
             }
