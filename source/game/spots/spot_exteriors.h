@@ -89,11 +89,6 @@ private:
     std::vector<SpotRecord> spots;
     std::vector<std::string> excluded;
     std::vector<std::unique_ptr<SpotExterior>> exteriors;
-    struct RetiredExterior {
-        std::unique_ptr<SpotExterior> pExterior;
-        uint64_t Frame = 0; // when it was dropped
-    };
-    std::vector<RetiredExterior> retired;
     Vector3f lastPosition;
     bool bHasTicked = false;
     bool bLastEnabled = true;
