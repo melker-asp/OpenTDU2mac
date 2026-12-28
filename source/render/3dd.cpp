@@ -62,7 +62,9 @@ bool Render3DD::parse( const uint8_t *pFile, uint32_t fileSize, bool bMirrorX ) 
                 }
             }
         } else if ( section.Type == kHierarchyMagic ) {
-            hierarchyOffsets.push_back( offset );
+            if ( section.Size >= sizeof( RenderFile::Section ) + 16 ) {
+                hierarchyOffsets.push_back( offset );
+            }
         }
         return true;
     } );
@@ -92,7 +94,7 @@ bool Render3DD::parse( const uint8_t *pFile, uint32_t fileSize, bool bMirrorX ) 
         const uint32_t hierarchyOffset = source.HierarchyOffset;
         const uint32_t instanceOffset = source.InstanceOffset;
         const uint32_t parentOffset = source.ParentOffset;
-        if ( instanceOffset + sizeof( RenderFile::Section ) + 0x60 > fileSize ) {
+        if ( static_cast<uint64_t>( instanceOffset ) + sizeof( RenderFile::Section ) + 0x60 > fileSize ) {
             continue;
         }
 
@@ -147,10 +149,12 @@ bool Render3DD::parse( const uint8_t *pFile, uint32_t fileSize, bool bMirrorX ) 
                 node.LodObjectHashcodes.push_back( node.ObjectHashcode );
             }
         }
-        if ( materialBankOffset != 0 && materialBankOffset + sizeof( RenderFile::Section ) <= fileSize &&
+        if ( materialBankOffset != 0 && static_cast<uint64_t>( materialBankOffset ) + sizeof( RenderFile::Section ) <= fileSize &&
              ReadAt<uint32_t>( pFile, materialBankOffset ) == kMaterialBankMagic ) {
             const uint32_t bankSize = ReadAt<uint32_t>( pFile, materialBankOffset + 8 );
-            const uint32_t numMaterials = ( bankSize - sizeof( RenderFile::Section ) ) / 16;
+            const uint32_t numMaterials = bankSize < sizeof( RenderFile::Section ) || bankSize > fileSize - materialBankOffset
+                                              ? 0
+                                              : ( bankSize - sizeof( RenderFile::Section ) ) / 16;
             for ( uint32_t i = 0; i < numMaterials; i++ ) {
                 node.Materials.push_back( ReadAt<uint64_t>(
                     pFile, materialBankOffset + sizeof( RenderFile::Section ) + i * 16 ) );

@@ -312,15 +312,21 @@ bool CaptureBankDirectoryTree( const uint8_t *pDirectory, const uint8_t *pDirect
     return true;
 }
 
-std::vector<uint8_t> BuildBankDirectory( const std::vector<std::string> &paths ) {
+namespace {
+DirectoryNode BuildDirectoryTree( const std::vector<std::string> &paths ) {
     DirectoryNode root;
-    root.Name.clear();
     for ( const std::string &path : paths ) {
         DirectoryNode *node = &root;
         for ( const std::string &component : DirectoryComponents( path ) ) {
             node = node->Child( component );
         }
     }
+    return root;
+}
+} // namespace
+
+std::vector<uint8_t> BuildBankDirectory( const std::vector<std::string> &paths ) {
+    const DirectoryNode root = BuildDirectoryTree( paths );
     std::vector<uint8_t> out;
     for ( const DirectoryNode &child : root.Children ) {
         WriteNode( out, child );
@@ -334,17 +340,24 @@ std::vector<uint8_t> BuildBank( const std::vector<BnkWriteEntry> &entries,
     const uint32_t numEntries = static_cast<uint32_t>( entries.size() );
 
     // The tree order: the option's order (a source bank's parseDirectory
-    // order - the INTERNAL encoded form, decoded here), or the entries' own
-    // (already the decoded form the entries carry).
+    // order - the INTERNAL encoded form, decoded here), or the order of the
+    // tree made from the entries.
     std::vector<std::string> order;
     order.reserve( options.DirectoryOrder.size() );
     for ( const std::string &path : options.DirectoryOrder ) {
         order.push_back( DecodeBankPath( path ) );
     }
     if ( order.empty() ) {
-        order.reserve( entries.size() );
+        std::vector<std::string> paths;
         for ( const BnkWriteEntry &entry : entries ) {
-            order.push_back( entry.Path );
+            paths.push_back( entry.Path );
+        }
+        // The tree puts the files of one folder and extension together, so its
+        // order is not the entries' own: a.2db, a.3dd, b.2db reads back as
+        // a.2db, b.2db, a.3dd. The index list has to follow the tree.
+        TreeLeafOrder( BuildDirectoryTree( paths ), std::string(), order );
+        for ( std::string &path : order ) {
+            path = DecodeBankPath( path );
         }
     }
 

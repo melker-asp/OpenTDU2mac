@@ -24,6 +24,35 @@ file with the same path for every read** (`fileExists` / `loadFile` / `listFolde
   asset index walk then saw 1 bank instead of 9,452 (`gs_file.cpp listFolder`,
   fixed session 15).
 
+### 1b. Mods as people download them (2026-12-28)
+
+`GSFile` + `source/filesystem/mod_folder.*`; tests: `tools/big_tool/test_big_tool.py` (`test_find_*mod*`).
+
+- **Order**: `<mods>` itself, the folders in it that have their own `Euro` folder (by name, up to three levels down:
+  "My mod/Euro/Bnk/..."), then each package of `enabled.txt` in the same way, then bigfile pairs lying in any of those,
+  then the loose game files, then the game's bigfiles. `<mods>/Euro` therefore still beats everything.
+- **A damaged file falls back** to the next one in that order, with one warning
+  (`Mod file '...' is not used: <reason>`). A `.bnk` is checked when it is first asked for: header, table, and that
+  every file of the table lies inside it (`FindModFileProblem`). An `.xmb` / `.cpr` is checked where it is parsed
+  (`LoadXmbFromFile`, `LoadCPRText` -> `GSFile::rejectModFile`). Other kinds are left to their loaders. What is inside
+  a well-formed bank is not checked in advance; the model, material and texture parsers refuse what points outside it.
+- **Another car's bank under this car's name** works: the names inside are taken over (`Bank::setModelName`), log line
+  `Bank '...' holds the model '458_italia', used as 'california'`.
+- **At boot** the log says how many files of each mod replace one of the game's, names the new ones, and warns about
+  what cannot work where it lies (a `.bnk` outside `Euro`, a packed `.zip`, `.dll` / `.exe` / `.asi` / `.ct`).
+
+What a mod for the original game can hold that the port does not read:
+
+| In the mod | In the port |
+|---|---|
+| `.bnk`, `.cpr`, `.xmb`, `.sob`, `.wav` under `Euro/`, or `*.cpr` / `*.xmb` of the root | read |
+| a whole unpacked `Euro` tree (an "unpacked" installation) | read, as a mod or as the game folder itself |
+| its own `.big` + `.map` pair | read, in the mods folder too; both files with the same stem, PC layout |
+| `.dll`, `.asi`, a patched `TestDrive2.exe`, Cheat Engine tables | no: they change the code of the original program |
+| `setup.exe` installers, mod manager packages | no: unpack them on a PC |
+| the save folder (`PLAYERSAVE`, `ProfileList.dat`) | no: the port has its own `profile.sav` |
+| console files (big endian `BANK`, compressed `.map`) | no: refused with a warning |
+
 ## 2. Adding a building: one spot record + one bank (verified, no engine change)
 
 Two files, both in the overlay:

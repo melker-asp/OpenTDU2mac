@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <thread>
 
 class BigArchive;
@@ -28,10 +29,14 @@ struct BigEntry;
 // shader, audio, database and UI mods without touching the game data. The
 // overlay is read-only: nothing is ever written into it.
 //
-// Order: the mods folder, the mod packages, the loose game files, and last the
-// bigfiles (-nobigfiles ignores them). The bigfiles only store path hashes, so
-// what is in them can be read by its path but not listed: listFolder and
-// resolvePath only know the loose files.
+// Order: the mods folder, the mod packages, the bigfiles lying in those, the
+// loose game files, and last the game's bigfiles (-nobigfiles ignores them all).
+// The bigfiles only store path hashes, so what is in them can be read by its path
+// but not listed: listFolder and resolvePath only know the loose files.
+//
+// A mod may also lie in the mods folder (or in its package) with a top folder of
+// its own ("My mod/Euro/Bnk/..."), see FindModRoots. A mod's file that turns out
+// to be damaged is left out with a warning, and the game's own file is used.
 class GSFile : public GameSystem {
 public:
     inline const std::filesystem::path &getGameRoot() const {
@@ -53,6 +58,10 @@ public:
     // True when the launcher's Mods page enabled the package folder `id`
     // (behaviour mods such as `fuel-system` ship no files, only a mod.json).
     bool isModEnabled( const char *pId ) const;
+    // For a loader that finds a file unusable: when the path came from a mod,
+    // that mod's file is left out from now on (with a warning) and true is
+    // returned, so the loader can try again with the next one.
+    bool rejectModFile( const char *pPath, const char *pReason );
 
     // Root of the bank folder ("Euro/Bnk/"), as used by the format strings of
     // the original executable (e.g. "%sVehicules/High/%s.bnk").
@@ -133,8 +142,15 @@ private:
         std::unique_ptr<BigArchive> pArchive;
     };
     std::vector<MountedArchive> archives;
-    std::unordered_map<std::string, std::filesystem::path> resolvedPathCache;
-    std::mutex cacheMutex;
+    std::vector<MountedArchive> modArchives;
+    std::vector<std::filesystem::path> modLayers; // where mods are looked for, in order
+    struct ResolvedPath {
+        std::filesystem::path Path;
+        bool bMod = false;
+    };
+    std::unordered_map<std::string, ResolvedPath> resolvedPathCache;
+    std::set<std::string> badModFiles; // left out; lowercase paths
+    std::mutex cacheMutex;             // resolvedPathCache and badModFiles
 
 private:
     // The bytes behind a game path: a loose file, or an entry of a bigfile.
@@ -149,7 +165,10 @@ private:
     static bool readSource( const FileSource &source, std::vector<uint8_t> &outBuffer );
 
     bool findGameRoot();
-    void mountArchives();
+    void mountArchives( const std::filesystem::path &folder, std::vector<MountedArchive> &outArchives );
+    void addModLayers( const std::filesystem::path &folder );
+    void logMods(); // what the mods hold, and what in them cannot work
+    std::optional<ResolvedPath> resolveLoose( const char *pPath );
     // Walks 'base' following the '/' components of normalizedPath, accepting
     // any casing on every level. Used for both the game root and the mod
     // overlay root.
