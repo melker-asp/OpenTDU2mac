@@ -329,6 +329,8 @@ bool RenderDevice::createDevice() {
     enabledFeatures.independentBlend = supportedFeatures.independentBlend;
     enabledFeatures.shaderClipDistance = supportedFeatures.shaderClipDistance;
     // AMD FSR 3 (optional plugin, source/render/upscalers): its compute shaders use 16 bit integers.
+    enabledFeatures.occlusionQueryPrecise = supportedFeatures.occlusionQueryPrecise;
+    bPreciseSampleCounts = supportedFeatures.occlusionQueryPrecise == VK_TRUE;
     enabledFeatures.shaderInt16 = supportedFeatures.shaderInt16;
     // DLSS (NGX) compute shaders write / read storage images without a declared format.
     enabledFeatures.shaderStorageImageWriteWithoutFormat = supportedFeatures.shaderStorageImageWriteWithoutFormat;
@@ -1165,6 +1167,12 @@ void RenderDevice::destroy() {
         vkDestroyDescriptorPool( device, frame.DescriptorPool, nullptr );
         vmaDestroyBuffer( allocator, frame.TransientBuffer.Buffer,
                           frame.TransientBuffer.Allocation );
+    }
+    for ( SampleCountSlot &slot : sampleCounts ) {
+        if ( slot.QueryPool != VK_NULL_HANDLE ) {
+            vkDestroyQueryPool( device, slot.QueryPool, nullptr );
+            slot.QueryPool = VK_NULL_HANDLE;
+        }
     }
     for ( GpuPassSlot &slot : gpuPasses ) {
         if ( slot.QueryPool != VK_NULL_HANDLE ) {
@@ -2244,6 +2252,41 @@ void RenderDevice::readGpuPasses() {
     OTDU_LOG_INFO( "%s\n", line.c_str() );
     WatermarkOverlay::SetGpuSummary( line.c_str() + 7 ); // without the "[perf] "
     gpuNumAverages = 0;
+}
+
+bool RenderDevice::readSampleCounts( uint64_t ( &counts )[kNumSampleCounts] ) {
+    SampleCountSlot &slot = sampleCounts[frameIndex];
+    bool bRead = false;
+    if ( slot.QueryPool == VK_NULL_HANDLE ) {
+        VkQueryPoolCreateInfo queryPoolInfo = {};
+        queryPoolInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        queryPoolInfo.queryType = VK_QUERY_TYPE_OCCLUSION;
+        queryPoolInfo.queryCount = kNumSampleCounts;
+        if ( vkCreateQueryPool( device, &queryPoolInfo, nullptr, &slot.QueryPool ) != VK_SUCCESS ) {
+            return false;
+        }
+    } else if ( slot.bCounted ) {
+        // The slot's fence was waited by beginFrame.
+        bRead = vkGetQueryPoolResults( device, slot.QueryPool, 0, kNumSampleCounts, sizeof( counts ), counts,
+                                       sizeof( uint64_t ), VK_QUERY_RESULT_64_BIT ) == VK_SUCCESS;
+    }
+    slot.bCounted = false;
+    vkCmdResetQueryPool( getCommandBuffer(), slot.QueryPool, 0, kNumSampleCounts );
+    return bRead;
+}
+
+void RenderDevice::beginSampleCount( uint32_t counter ) {
+    if ( sampleCounts[frameIndex].QueryPool != VK_NULL_HANDLE ) {
+        vkCmdBeginQuery( getCommandBuffer(), sampleCounts[frameIndex].QueryPool, counter,
+                         bPreciseSampleCounts ? VK_QUERY_CONTROL_PRECISE_BIT : 0 );
+    }
+}
+
+void RenderDevice::endSampleCount( uint32_t counter ) {
+    if ( sampleCounts[frameIndex].QueryPool != VK_NULL_HANDLE ) {
+        vkCmdEndQuery( getCommandBuffer(), sampleCounts[frameIndex].QueryPool, counter );
+        sampleCounts[frameIndex].bCounted = true;
+    }
 }
 
 VkCommandBuffer RenderDevice::beginImmediateCommands() {
