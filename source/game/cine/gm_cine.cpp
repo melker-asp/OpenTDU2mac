@@ -160,7 +160,8 @@ bool GMCine::enter( TestDriveGameInstance *pInstance ) {
         // spot's local +z; the gate doors (also in the scene bank) stay on the exterior [INF].
         setup.SceneLocalOffset = Vector3f( 0.0f, 0.0f, 2.45f );
     }
-    bLoaded = cine.load( setup );
+    // -cinfail (test): as if the bank could not be loaded.
+    bLoaded = !CmdLine::HasArg( "-cinfail" ) && cine.load( setup );
     if ( !bLoaded ) {
         OTDU_LOG_WARN( "CINE: '%s' could not be loaded\n", pKind->pBank );
         return true;
@@ -234,6 +235,9 @@ bool GMCine::enter( TestDriveGameInstance *pInstance ) {
     }
     if ( !cine.playMain( cinematicName, true, static_cast<float>( CmdLine::GetArgInt( "-cinetime", 0 ) ) ) ) {
         OTDU_LOG_WARN( "CINE: cinematic '%s' not found\n", cinematicName.c_str() );
+        cine.unload();
+        bLoaded = false; // nothing would end it: tick() goes on without the scene
+        return true;
     }
     state = eState::Playing;
     OTDU_LOG_INFO( "CINE: kind %d, %s (bank %s, spot %s), avatar %s, story step %d\n", request.Kind,
@@ -315,6 +319,7 @@ void GMCine::onCinematicEnd() {
     CineRequest &request = GetCineRequest();
     if ( request.bStoryCallback && !bStoryEnded ) {
         bStoryEnded = true;
+        bStoryLeft = true;
         PlayerProfile &profile = GetPlayerProfile();
         if ( profile.StoryStep == 3 ) {
             // Story step 4 enter (case 5): mode 4 MISSION, event TESSEVEN.
@@ -363,27 +368,38 @@ void GMCine::onCinematicEnd() {
             request = CineRequest();
             StoryHandoff &handoff = GetStoryHandoff();
             handoff = StoryHandoff();
+            // The scene ends with the car parked inside the hut, where the
+            // free ride has no floor: start at the spot's entrance.
+            handoff.bSet = true;
+            handoff.Island = pKind->pIsland;
+            handoff.EntranceSpot = pKind->pSpot;
             Matrix4x4f carWorld;
             if ( cine.getCarWorld( carWorld ) ) {
                 const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
-                handoff.bSet = true;
                 handoff.Position = carWorld.getTranslation();
                 handoff.Yaw = std::atan2( forward.x, forward.z );
-                handoff.Island = pKind->pIsland;
-                // The scene ends with the car parked inside the hut, where
-                // the free ride has no floor: start at the spot's entrance.
-                handoff.EntranceSpot = pKind->pSpot;
             }
             OTDU_LOG_INFO( "CINE: end of %s -> FREERIDE on %s at (%.1f, %.1f, %.1f)\n", cinematicName.c_str(),
                            handoff.bSet ? handoff.Island.c_str() : "(no car: default island)", handoff.Position.x,
                            handoff.Position.y, handoff.Position.z );
             pGameInstance->setNextGameMode( eGameMode::GM_FreeRide );
+        } else {
+            bStoryLeft = false; // no step waits for this scene: the end pose stays
         }
     }
 }
 
 void GMCine::tick( float deltaTime ) {
     if ( !bLoaded ) {
+        // The scene is missing: the story goes on as if it had just ended, and
+        // a request the story does not know ends in the drive.
+        if ( state == eState::Playing ) {
+            onCinematicEnd();
+            if ( !bStoryLeft ) {
+                GetCineRequest() = CineRequest();
+                pGameInstance->setNextGameMode( eGameMode::GM_FreeRide );
+            }
+        }
         return;
     }
     // Skippable (FUN_009b41b0(kind) -> CinProps |= 4) [CODE]; the skip input

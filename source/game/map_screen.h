@@ -90,6 +90,9 @@ public:
     // showing and returns true (the screen stays); false when the caller should
     // close the map.
     bool onBack();
+    // The end of the game: the screen opens straight on the credits roll and
+    // closes with it.
+    void openFinaleCredits();
     inline bool isCreditsOpen() const { return bCreditsOpen; }
     void draw( Renderer2D &renderer );
 
@@ -405,6 +408,8 @@ private:
     // Cursor snapping: sticks the reticle to a shop icon or to a road when the
     // free cursor comes within a few pixels of it (hysteresis keeps it there).
     void updateSnap();
+    // The road link nearest to a position within `search` metres (its segment, the distance along it, the point); -1 = none.
+    int32_t nearestEdge( const Vector3f &position, float search, size_t &outSegment, float &outAlong, Vector3f &outPoint ) const;
     void computeRoute();
     Vector3f cursorWorld() const;
     // The free (un-snapped) point under the cursor: what panning moves.
@@ -563,6 +568,9 @@ private:
     bool bArrivedFlag = false;
     std::map<std::pair<int32_t, int32_t>, int32_t> edgeBetween; // (node, node) -> shortest link
     Vector3f target;
+    int32_t targetEdge = -1; // the link the target lies on (-1: a junction), its segment and the distance along it
+    size_t targetSegment = 0;
+    float targetAlong = 0.0f;
     std::vector<Vector3f> routePoints; // smoothed polyline, world metres
     std::vector<float> routeAlong;     // metres along the polyline at each point
     std::vector<RouteTurn> routeTurns;
@@ -572,6 +580,8 @@ private:
     // FrontEnd/AllRes/credits.txt into clones of scroll/title0 and scroll/txt0.
     bool bCreditsOpen = false;
     bool bCreditsRequested = false;
+    bool bFinaleCredits = false; // openFinaleCredits: the screen closes with the roll
+    float finaleTimer = 0.0f;    // without a roll on screen
     bool bCreditsBuilt = false;
     float creditsY = 0.0f;
     float creditsEndY = 0.0f;

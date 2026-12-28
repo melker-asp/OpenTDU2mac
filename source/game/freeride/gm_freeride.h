@@ -201,7 +201,7 @@ private:
     void startGoHome();
     void finishCaravanStep();
     void startHawaiFirstFreeride();
-    void tickHawaiFirstFreeride();
+    void tickHawaiFirstFreeride( float deltaTime );
     float frogTimer = 0.0f;
     float frogLastGauge = 0.0f; // +0x708
     int32_t frogLostChains = 0; // +0x704
@@ -249,6 +249,28 @@ private:
     int32_t testCarOverride = -1;
     std::string pendingStartTest, pendingOpenSchool, pendingQuest;
     int32_t questFrames = 0;
+    // The FROG lesson's voice (0xadd420): Todd's lines of pack_freeridefrog, one at a time.
+    float frogLineLeft = 0.0f; // s until the next line may start
+    bool bFrogBankSaid = false;
+    bool bFrogStopSaid = false;
+    bool bFrogEnding = false; // the last line is playing, step 9 comes after it
+    std::string frogLastLine;
+    void sayFrog( const char *pLine, int32_t variants );
+    // Step 12: Marco Luzzini's own car with him in it (-1: the player's car), his line and the step's clock.
+    int32_t storyCarOverride = -1;
+    float hawaiTimer = 300.0f;
+    bool bMarcoSaid = false;
+    void startFirstFlight( const Vector3f &landing, float heading );
+    bool bPendingCredits = false; // the game was just won: the credits roll once the drive is up
+    int32_t creditsFrames = 0;
+    // The cup or championship the last race ended, until its scene starts (GetLicenses() owns it).
+    const LicenseInfo *pPrizeOver = nullptr;
+    int32_t prizeRank = 0;  // the player's final rank, 0 = a cup
+    bool playPrizeOfRace(); // starts that scene once; false when there is none
+    void playChampionshipScene( const LicenseInfo &championship, int32_t rank );
+    bool playSchoolIntro( const std::string &spot );
+    void playPrizeScene(); // starts the scene in GetCinViewerRequest(), the drive goes on where the car is now
+    void playCupScene( const LicenseInfo &cup ); // cup_win.bnk
     int32_t pendingFrames = 0;
     // The car's dynamic dirt / mud / water state (CarDirt): driven in
     // tickSurfaceFx, applied to the paint by CinematicCar::applySurfaceState,

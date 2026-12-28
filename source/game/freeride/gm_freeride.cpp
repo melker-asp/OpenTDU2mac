@@ -109,6 +109,28 @@ Quaternionf Conjugate( const Quaternionf &q ) { return Quaternionf( -q.x, -q.y, 
 // pool_interior_spec.md 4.1].
 bool FindSpotEntranceById( const std::string &island, uint64_t id, Vector3f &outPosition, float &outHeading );
 
+// Story step 12, or the landing that begins it: Hawaii after step 11 without the beach hut.
+bool IsHawaiFirstFreeride( const std::string &island ) {
+    const PlayerProfile &profile = GetPlayerProfile();
+    return island == "hawai" && ( profile.StoryStep == 12 ||
+                                  ( profile.StoryStep == 11 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0A_1276" ) ) ) );
+}
+
+// DBEnvironnement "Marco_Luzzini_Car" [DATA]; -1 when it is missing.
+int32_t MarcoCarId() {
+    if ( gpDatabase == nullptr ) {
+        return -1;
+    }
+    XmbValue root = gpDatabase->getDocument().getRoot();
+    for ( uint32_t i = 0; i < root.getArraySize( "DBEnvironnement" ); i++ ) {
+        XmbValue row = root.getArrayElement( "DBEnvironnement", i );
+        if ( row["_variable"].asString() == "Marco_Luzzini_Car" ) {
+            return static_cast<int32_t>( row["_value"].asFloat( -1.0f ) );
+        }
+    }
+    return -1;
+}
+
 bool FindSpotEntrance( const std::string &island, const char *pSpotName, Vector3f &outPosition, float &outHeading ) {
     return FindSpotEntranceById( island, GetIdentifier64bit( pSpotName ), outPosition, outHeading );
 }
@@ -159,7 +181,8 @@ bool ApplyStoryGrants() {
 
 // The first spot of an island whose bank name starts with the prefix ("EAIR" = the airport): its road-side entrance
 // (second point, heading2) or, when unset, its own position.
-bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vector3f &outPosition, float &outHeading ) {
+bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vector3f &outPosition, float &outHeading,
+                           Vector3f *pOutCentre = nullptr ) {
     std::vector<uint8_t> data;
     if ( gpFile == nullptr ||
          !gpFile->loadFile( ( gpFile->getBankFolder() + "islands/" + island + "/level/spots.bin" ).c_str(), data ) ||
@@ -184,6 +207,9 @@ bool FindSpotByBankPrefix( const std::string &island, const char *pPrefix, Vecto
         }
         outPosition = entrance;
         outHeading = heading;
+        if ( pOutCentre != nullptr ) {
+            memcpy( pOutCentre, data.data() + offset + 0x10, 12 ); // the building: the frame of its scenes
+        }
         return true;
     }
     return false;
@@ -447,6 +473,7 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
         pendingStartTest = handoff.StartTest;
         pendingOpenSchool = handoff.OpenSchoolTest;
         pendingQuest = handoff.StartQuest;
+        bPendingCredits = handoff.bCredits;
         bJaneArmed = pendingQuest.empty(); // the car stands on the start gate after the intro: the quest starts, not the scene again
         handoff = StoryHandoff();
     }
@@ -675,6 +702,15 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
                        bTp ? ", spawn overridden" : "" );
     }
     firstFreerideTime = CmdLine::HasArg( "-storytime" ) ? CmdLine::GetArgInt( "-storytime", 90 ) : kFirstFreerideTime;
+    if ( IsHawaiFirstFreeride( islandName ) && testCarOverride < 0 ) {
+        PlayerProfile &profile = GetPlayerProfile();
+        if ( profile.CarBeforeMarco == -2 ) {
+            profile.CarBeforeMarco = profile.DrivenCarId;
+        }
+        if ( profile.CarBeforeMarco == profile.DrivenCarId ) { // a car bought or taken since then is the one driven
+            storyCarOverride = MarcoCarId();
+        }
+    }
     // -car <_car_file_name>: drive / -vehtest another DBCarPhysicsData car
     // (the rims keep the California's; the tyre radius comes from the DB).
     if ( const char *pCar = CmdLine::GetArgValue( "-car" ) ) {
@@ -699,6 +735,8 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
     } else if ( testCarOverride >= 0 && CinematicCar::DescFromDatabase( testCarOverride, carDesc ) ) {
         // A racing school test: the school's own car (VMod), loaded with the world as the retail does per test.
         OTDU_LOG_INFO( "FREERIDE: the school's car %d '%s'\n", testCarOverride, carDesc.FileName.c_str() );
+    } else if ( storyCarOverride >= 0 && CinematicCar::DescFromDatabase( storyCarOverride, carDesc ) ) {
+        OTDU_LOG_INFO( "FREERIDE: story step 12: Marco Luzzini's car %d '%s'\n", storyCarOverride, carDesc.FileName.c_str() );
     } else {
         // The car the player picked in a house garage or drove out of a dealer
         // (PlayerProfile::DrivenCarId); an unknown / no longer owned id keeps
@@ -2353,8 +2391,7 @@ void GMFreeRide::startDriving() {
         startGoHome();
     } else if ( GetPlayerProfile().StoryStep == 10 && islandName == "ibiza" ) {
         finishCaravanStep(); // a save from the caravan: driving again ends the step
-    } else if ( islandName == "hawai" && ( GetPlayerProfile().StoryStep == 12 ||
-                ( GetPlayerProfile().StoryStep == 11 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0A_1276" ) ) ) ) ) {
+    } else if ( IsHawaiFirstFreeride( islandName ) ) {
         startHawaiFirstFreeride();
     } else {
         hud.showGoal( LocStr( 5038, "Enjoy!" ) );
@@ -3381,6 +3418,8 @@ void GMFreeRide::tickWorldSpots( float deltaTime, const Vector3f &carPosition, f
                 // movie (the story used-car dealer's), FREERIDE comes back at
                 // the door. -nativedealer keeps the walk + the native panels.
                 return;
+            } else if ( playSchoolIntro( nearName ) ) {
+                return;
             } else {
                 bEntered = interior.enter( nearName, islandName );
             }
@@ -4089,6 +4128,152 @@ void GMFreeRide::playDuelScene( const DuelSpot &duel, const char *pKind, const V
     pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
 }
 
+bool GMFreeRide::playPrizeOfRace() {
+    if ( pPrizeOver == nullptr ) {
+        return false;
+    }
+    const LicenseInfo &over = *pPrizeOver;
+    pPrizeOver = nullptr;
+    if ( prizeRank == 0 ) {
+        playCupScene( over );
+    } else {
+        playChampionshipScene( over, prizeRank );
+    }
+    return true;
+}
+
+void GMFreeRide::playCupScene( const LicenseInfo &cup ) {
+    // CINE kind 0x2d (0xd5f26f the cinematic, 0xd61131 the bank and the spot): Ibiza's cup, Hawaii's first
+    // cup, Hawaii's second cup = the end of the game [CODE]. Positions of the spots [DATA: spots.bin].
+    struct CupScene {
+        const char *pCinematic, *pExterior, *pCarActor;
+        float X, Z;
+    };
+    static const CupScene kIbiza = { "C_WIN_CUP_1", "ecd_ferr", "CIN_CAR_IBI_01", 21796.0f, 24188.0f };
+    static const CupScene kHawaii1 = { "C_WIN_CUP_2", "eph_l5y", "CIN_CAR_HAW_01", 41513.0f, 19129.0f };
+    static const CupScene kHawaii2 = { "C_WIN_GAME", "etun_h", "CIN_CAR_HAW_02", 61749.0f, 44748.0f };
+    const bool bGameWon = cup.Island == 1 && cup.Order == 2;
+    const CupScene &scene = cup.Island == 0 ? kIbiza : bGameWon ? kHawaii2 : kHawaii1;
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = "scenarics/cinematics/cups/cup_win.bnk";
+    request.Cinematic = scene.pCinematic;
+    request.ExteriorPrefix = scene.pExterior;
+    request.PickX = scene.X;
+    request.PickZ = scene.Z;
+    request.CarActor = scene.pCarActor;
+    // The credits: C_GENERIQUE's bank (scenarics/cinematics/intro/generique) is not in the PC archives, so the
+    // game's other credits, the map screen's roll, follow C_WIN_GAME [INF: nothing that requests them was found].
+    request.bCredits = bGameWon;
+    OTDU_LOG_INFO( "FREERIDE: cup '%s' won -> %s\n", cup.Name.c_str(), scene.pCinematic );
+    playPrizeScene();
+}
+
+void GMFreeRide::playChampionshipScene( const LicenseInfo &championship, int32_t rank ) {
+    // CINE kinds 0x18..0x27: the end of a championship at the class's school, C_<class>_<WIN|PODIUM|LOOSE>_<rival> or
+    // one of the numbered wins (0xd5f0b0 the cinematic, 0xd611b6 ... the bank and the spot) [CODE].
+    const int32_t category = championship.VehicleCategory[0];
+    const char *pClass = VehicleClassName( category );
+    if ( pClass == nullptr || pClass[0] == '\0' ) {
+        return;
+    }
+    const bool bHigh = championship.Order == 2;
+    const char *pRival, *pBank, *pWins, *pSchool;
+    int32_t wins = 3;
+    bool bOwnWin = false; // C_A7_WIN_TESS, C_A3_WIN_STUART, C_B4_WIN_RYAN, C_C4_WIN_MIAMI
+    if ( category <= 7 ) {
+        pRival = category < 4 ? "STUART" : "TESS";
+        pBank = "asphalt/sta_winloosepodium.bnk";
+        pWins = "ASPHALT";
+        pSchool = "ERS_A";
+        wins = 7;
+        bOwnWin = ( category == 3 || category == 7 ) && !bHigh;
+    } else if ( category <= 13 ) {
+        pRival = category == 11 ? "CHRIS" : "RYAN";
+        pBank = "offroad/stb_winloosepodium.bnk";
+        pWins = "DIRT";
+        pSchool = "ERS_B";
+        bOwnWin = category == 12 && !bHigh;
+    } else {
+        pRival = "MIAMI";
+        pBank = "classic/stc_winloosepodium.bnk";
+        pWins = "CLASSIC";
+        pSchool = "ERS_C";
+        bOwnWin = category == 17 && !bHigh;
+    }
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    if ( rank == 1 && !bOwnWin ) {
+        request.Cinematic = std::string( "C_" ) + pWins + "_0" + std::to_string( 1 + rand() % wins );
+    } else {
+        // The asphalt bank has no scenes of its own for the "high" championships [DATA].
+        request.Cinematic = std::string( "C_" ) + pClass + ( bHigh && category > 7 ? "H" : "" ) +
+                            ( rank == 1 ? "_WIN_" : rank <= 3 ? "_PODIUM_" : "_LOOSE_" ) + pRival;
+    }
+    request.Bank = std::string( "scenarics/cinematics/" ) + pBank;
+    Vector3f entrance, school;
+    float heading = 0.0f;
+    if ( FindSpotByBankPrefix( islandName, pSchool, entrance, heading, &school ) ) {
+        request.PickX = school.x;
+        request.PickZ = school.z;
+    }
+    request.ExteriorPrefix = ToLower( std::string( pSchool ) );
+    request.bPlayerCar = true;
+    request.Car = carDesc;
+    request.CarActor = "PLAYER_CAR";
+    OTDU_LOG_INFO( "FREERIDE: championship '%s' over, rank %d -> %s\n", championship.Name.c_str(), rank, request.Cinematic.c_str() );
+    playPrizeScene();
+}
+
+bool GMFreeRide::playSchoolIntro( const std::string &spot ) {
+    // CINE kinds 5 / 6 / 7: C_FIRST_INTRO at the first visit to a racing school of Ibiza [CODE the kinds; INF the
+    // moment]. The car is at the school's entrance again after it.
+    if ( islandName != "ibiza" || spot.compare( 0, 4, "ERS_" ) != 0 || spot.size() < 5 ) {
+        return false;
+    }
+    const char letter = static_cast<char>( toupper( static_cast<unsigned char>( spot[4] ) ) );
+    const char *pBank = letter == 'A' ? "asphalt/sta_firstintro.bnk" : letter == 'B' ? "offroad/stb_firstintro.bnk"
+                                                                                     : "classic/stc_firstintro.bnk";
+    int32_t &seen = GetPlayerProfile().PhoneState[std::string( "SchoolIntro" ) + letter];
+    if ( seen != 0 || CmdLine::HasArg( "-noschoolintro" ) ) {
+        return false;
+    }
+    seen = 1;
+    SaveProfile( "school intro" );
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = std::string( "scenarics/cinematics/" ) + pBank;
+    request.Cinematic = "C_FIRST_INTRO";
+    Vector3f entrance, school;
+    float heading = 0.0f;
+    const std::string prefix = std::string( "ERS_" ) + letter;
+    if ( FindSpotByBankPrefix( islandName, prefix.c_str(), entrance, heading, &school ) ) {
+        request.PickX = school.x;
+        request.PickZ = school.z;
+    }
+    request.ExteriorPrefix = ToLower( prefix );
+    request.InteriorBank = std::string( "interior/irs_" ) + static_cast<char>( tolower( letter ) ) + ".bnk"; // 0xd605ba [CODE]
+    request.CarActor = "CIN_CAR";
+    OTDU_LOG_INFO( "FREERIDE: first visit to %s -> %s\n", spot.c_str(), request.Bank.c_str() );
+    playPrizeScene();
+    return true;
+}
+
+void GMFreeRide::playPrizeScene() {
+    CinViewerRequest &request = GetCinViewerRequest();
+    request.Next = eGameMode::GM_FreeRide;
+    request.bFromStory = true;
+    request.Island = islandName;
+    // The drive goes on where the last race ended [INF].
+    const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
+    request.bReturnAt = true;
+    request.ReturnPosition = carWorld.getTranslation();
+    request.ReturnYaw = std::atan2( forward.x, forward.z );
+    hud.closeEnterSpot();
+    hud.closeGoal();
+    pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+}
+
 void GMFreeRide::startDuel( const DuelSpot &duel ) {
     pActiveDuel = &duel;
     std::string file = duel.File;
@@ -4544,6 +4729,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
              pRaceChampionship != nullptr ) {
             GetPlayerProfile().ChampRacePoints[test] = racePoints;
         }
+        pPrizeOver = nullptr;
         int32_t raceMoney = 0;
         // The championship's points table for the pages after the race (a cup has none).
         const auto contestRows = [&]() {
@@ -4591,9 +4777,12 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                     // the player's final championship rank 1st / 2nd / 3rd -> medal 3 / 2 / 1, and medal n pays the
                     // events from BRONZE up (bronze; +silver; +gold), each once.
                     const char *pClass = VehicleClassName( pChampionship->VehicleCategory[0] );
-                    if ( pClass != nullptr && pClass[0] != '\0' && !IsCup( *pChampionship ) ) {
+                    const bool bCup = IsCup( *pChampionship ); // Hawaii's second one too: its family is "cup_h"
+                    if ( pClass != nullptr && pClass[0] != '\0' && !bCup ) {
                         const int32_t rank = GetChampionshipPlace( *pChampionship );
                         OTDU_LOG_INFO( "FREERIDE: championship '%s' rank %d\n", pChampionship->Name.c_str(), rank );
+                        pPrizeOver = pChampionship;
+                        prizeRank = rank;
                         const std::string suffix = std::string( pClass ) + ( pChampionship->Order == 2 ? "H" : "" );
                         static const char *const kMedals[3] = { "BRONZE", "SILVER", "GOLD" };
                         const int32_t medal = rank <= 3 ? 4 - rank : 0;
@@ -4601,7 +4790,9 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                             AwardSkillEvent( ( std::string( "RACING_CHAMP_" ) + kMedals[m] + "_" + suffix ).c_str() );
                         }
                     }
-                    if ( IsCup( *pChampionship ) ) { // Hawaii's second one too: its family is "cup_h"
+                    if ( bCup ) {
+                        pPrizeOver = pChampionship;
+                        prizeRank = 0;
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
                     }
@@ -4629,6 +4820,8 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
             // The points table as it ends, before a championship off the podium starts over.
             raceResultInfo.ContestRows = contestRows();
             if ( bChampReset ) {
+                pPrizeOver = pChampionship; // the lost scene of the school
+                prizeRank = GetChampionshipPlace( *pChampionship );
                 OTDU_LOG_INFO( "FREERIDE: championship '%s' over off the podium: its races open again\n",
                                pChampionship->Name.c_str() );
                 ResetChampionship( *pChampionship );
@@ -5027,6 +5220,8 @@ void GMFreeRide::tickRaceResult( float deltaTime ) {
                                                                : "quit" );
     if ( choice == RaceResultScreen::eChoice::Retry ) {
         startLicenseTest( raceResultRace );
+    } else if ( playPrizeOfRace() ) {
+        return; // the race ended a cup or a championship: its scene comes after the pages
     } else if ( choice == RaceResultScreen::eChoice::Next ) {
         // The championship's own screen, where the next race is chosen; after the last one, the road.
         const LicenseInfo *pChampionship = findRaceChampionship( raceResultRace );
@@ -6167,11 +6362,52 @@ static bool ModIslandStart( const std::string &island, Vector3f &position, float
     return false;
 }
 
+void GMFreeRide::startFirstFlight( const Vector3f &landing, float heading ) {
+    // The first flight to Hawaii: C_FIRST_TAKE_OFF of the Ibiza airport's own bank (0x987f10), then CINE kind 0x29
+    // C_FIRST_LANDED: Marco Luzzini waits with his car (0x9881a0) [CODE]. The save still stands on Ibiza, so a quit
+    // in the scenes only means the flight is taken again.
+    CinViewerRequest landed;
+    landed.Bank = "scenarics/cinematics/island/isl_firstlanded.bnk";
+    landed.Cinematic = "C_FIRST_LANDED";
+    landed.bFromStory = true;
+    landed.Island = "hawai";
+    landed.ExteriorPrefix = "eair_b";
+    landed.InteriorBank = "interior/iair_b.bnk"; // 0xd607a9 [CODE]
+    landed.PickX = 7043.0f; // the spot EAIR_B [DATA: spots.bin]
+    landed.PickZ = 16932.0f;
+    landed.CarActor = "CIN_CAR_MARCO";
+    landed.bReturnAt = true;
+    landed.ReturnPosition = landing;
+    landed.ReturnYaw = heading;
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = "islands/ibiza/exterior/eair_a.bnk";
+    request.Cinematic = "C_FIRST_TAKE_OFF";
+    request.bFromStory = true;
+    request.Island = "ibiza";
+    request.ExteriorPrefix = "eair_a";
+    request.PickX = 16780.0f; // the spot EAIR_A [DATA]
+    request.PickZ = 27512.0f;
+    request.bPlayerCar = true;
+    request.Car = carDesc;
+    request.CarActor = "PLAYER_CAR";
+    request.After.push_back( landed );
+    hud.closeEnterSpot();
+    hud.closeGoal();
+    OTDU_LOG_INFO( "FREERIDE: the first flight to Hawaii: %s -> %s\n", request.Cinematic.c_str(), landed.Cinematic.c_str() );
+    pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+}
+
 void GMFreeRide::travelToIsland( const std::string &island ) {
     Vector3f entrance;
     float heading = 0.0f;
     if ( !ModIslandStart( island, entrance, heading ) && !FindSpotByBankPrefix( island, "EAIR", entrance, heading ) ) {
         OTDU_LOG_WARN( "FREERIDE: travel to '%s': no airport spot, staying on '%s'\n", island.c_str(), islandName.c_str() );
+        return;
+    }
+    if ( islandName == "ibiza" && island == "hawai" && GetPlayerProfile().StoryStep == 11 && IsHawaiFirstFreeride( island ) &&
+         !CmdLine::HasArg( "-noflightcine" ) ) {
+        startFirstFlight( entrance, heading );
         return;
     }
     StoryHandoff &handoff = GetStoryHandoff();
@@ -6559,9 +6795,26 @@ void GMFreeRide::tickTessMission( float deltaTime ) {
     }
 }
 
+void GMFreeRide::sayFrog( const char *pLine, int32_t variants ) {
+    // The pack's lines, picked among their variants (0x9ebcd0: index and count into the pack's animation list, which
+    // is in name order) [CODE + INF: the names of the indices].
+    std::string line = std::string( "freeride_frog_" ) + pLine;
+    if ( variants > 1 ) {
+        int32_t pick = rand() % variants;
+        if ( line + "_" + static_cast<char>( 'a' + pick ) == frogLastLine ) {
+            pick = ( pick + 1 ) % variants; // never the same remark twice in a row
+        }
+        line += std::string( "_" ) + static_cast<char>( 'a' + pick );
+        frogLastLine = line;
+    }
+    frogLineLeft = SchoolVoice::PlayPackLine( "pack_freeridefrog", line ) + 0.5f; // 0.5 s between lines (0xe89030) [CODE]
+}
+
 void GMFreeRide::startFrogTutorial() {
-    // Step 8 enter (0xade7f2): timer 300 s, the GPS target cleared, goal TUTO_FROG (loc 4034).
-    // Todd as the passenger and his "FROG" voice lines are not ported.
+    // Step 8 enter (0xade7f2): timer 300 s, the GPS target cleared, goal TUTO_FROG (loc 4034). Todd is the passenger
+    // (loadOccupants).
+    bFrogBankSaid = bFrogStopSaid = bFrogEnding = false;
+    sayFrog( "01", 1 ); // 0xadd407
     bFrogTutorial = true;
     bFrogBanked = false;
     frogLostChains = 0;
@@ -6578,17 +6831,52 @@ void GMFreeRide::tickFrogTutorial( float deltaTime ) {
     }
     // 0xadd420: a bank ends it, so does the third time the running gauge falls back to 0, and the timer.
     frogTimer -= deltaTime;
+    const bool bQuiet = frogLineLeft <= 0.0f;
+    frogLineLeft = Max( 0.0f, frogLineLeft - deltaTime );
     const float gauge = risk.getGauge();
-    if ( frogLastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
-        frogLostChains++;
-        OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
-    }
+    const float lastGauge = frogLastGauge;
     frogLastGauge = gauge;
-    const char *pReason = bFrogBanked ? "banked" : ( frogLostChains > 2 ? "three chains lost" : ( frogTimer < 0.0f ? "time" : nullptr ) );
-    if ( pReason == nullptr ) {
-        return;
+    if ( !bFrogEnding ) {
+        // Todd's remarks, in the order of the retail's tests: the level can be banked (it interrupts), a crash with a
+        // running gauge, the gauge up by more than 20, the car standing still (once per stop) [CODE].
+        const float speed = vehicle.getSpeedKmh();
+        const bool bStopped = speed < 4.0f; // a parked car reads up to 3 km/h
+        if ( risk.isBanking() ) {
+            if ( !bFrogBankSaid ) {
+                sayFrog( "06", 2 );
+                bFrogBankSaid = true;
+            }
+        } else {
+            bFrogBankSaid = false;
+            if ( risk.isHit() ) {
+                if ( bQuiet && lastGauge > 0.0f && frogLostChains < 2 ) {
+                    sayFrog( "04", 3 );
+                }
+            } else if ( gauge > lastGauge + 20.0f ) {
+                if ( bQuiet ) {
+                    sayFrog( "03", 4 );
+                }
+            } else if ( bStopped && !bFrogStopSaid && bQuiet ) {
+                sayFrog( "05", 2 );
+                bFrogStopSaid = true;
+            }
+        }
+        bFrogStopSaid = bFrogStopSaid && speed < 15.0f; // said again only after a drive [INF: the speeds]
+        if ( lastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
+            frogLostChains++;
+            OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
+        }
+        if ( !bFrogBanked && ( frogLostChains > 2 || frogTimer < 0.0f ) ) {
+            sayFrog( "07", 1 );
+            bFrogEnding = true;
+        } else if ( bFrogBanked ) {
+            bFrogEnding = true;
+        }
     }
-    // The retail waits for the end of Todd's last line here.
+    if ( !bFrogEnding || frogLineLeft > 0.0f ) {
+        return; // the step ends with Todd's last line
+    }
+    const char *pReason = bFrogBanked ? "banked" : ( frogLostChains > 2 ? "three chains lost" : "time" );
     bFrogTutorial = false;
     GetPlayerProfile().StoryStep = 9;
     SaveProfile( "story step 9" );
@@ -6604,6 +6892,9 @@ void GMFreeRide::startGoHome() {
     float caravanHeading = 0.0f;
     if ( FindSpotEntrance( islandName, "EPH_L0C_1254I", caravanEntrance, caravanHeading ) ) {
         hud.showGoal( "Go Home" ); // [DATA] the step's own name
+        if ( bPassengerSeated ) {
+            sayFrog( "08", 1 ); // Todd rides along (0xadebf7) [CODE]
+        }
         mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
         mapScreen.setTarget( caravanEntrance );
         OTDU_LOG_INFO( "FREERIDE: story step 9 'Go Home': GPS to the caravan (%.0f, %.0f), route %.0f m\n",
@@ -6632,8 +6923,7 @@ void GMFreeRide::finishCaravanStep() {
 
 void GMFreeRide::startHawaiFirstFreeride() {
     // The first landing (0x987f70): the beach hut EPH_L0A is given and becomes the home; step 12 enter
-    // (0xadf046): the GPS on it. Not ported: C_FIRST_LANDED, Marco Luzzini's car with him as the passenger,
-    // and the 300 s after which the retail starts the step again.
+    // (0xadf046): the GPS on it, Marco Luzzini's car with him as the passenger (enter / loadOccupants).
     PlayerProfile &profile = GetPlayerProfile();
     float heading = 0.0f;
     if ( !FindSpotEntrance( "hawai", "EPH_L0A_1276", hawaiHomeEntrance, heading ) ) {
@@ -6644,6 +6934,8 @@ void GMFreeRide::startHawaiFirstFreeride() {
     GrantHouse( "EPH_L0A_1276", true );
     SaveProfile( "story step 12" );
     bHawaiFirstFreeride = true;
+    hawaiTimer = static_cast<float>( CmdLine::GetArgInt( "-hawaitime", 300 ) ); // test: -hawaitime s
+    bMarcoSaid = false;
     hud.showGoal( "Go Home" ); // [INF] the retail shows no text here in readable code
     mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
     mapScreen.setTarget( hawaiHomeEntrance );
@@ -6651,9 +6943,22 @@ void GMFreeRide::startHawaiFirstFreeride() {
                    hawaiHomeEntrance.x, hawaiHomeEntrance.z, mapScreen.getRouteLength() );
 }
 
-void GMFreeRide::tickHawaiFirstFreeride() {
+void GMFreeRide::tickHawaiFirstFreeride( float deltaTime ) {
     if ( !bHawaiFirstFreeride || state != eState::Drive ) {
         return;
+    }
+    // The step's clock: Marco speaks at 100 s left, at 0 the retail starts the step again (0xadef33 / 0xadf01b) [CODE]:
+    // the GPS line comes back for a player who dropped it.
+    hawaiTimer -= deltaTime;
+    if ( !bMarcoSaid && hawaiTimer < 100.0f && bPassengerSeated ) {
+        bMarcoSaid = true;
+        SchoolVoice::PlayPackLine( "pack_firstfreeride", "islands-welcome_freeridehawai" );
+    }
+    if ( hawaiTimer < 0.0f ) {
+        hawaiTimer = 300.0f;
+        bMarcoSaid = false;
+        mapScreen.setTarget( hawaiHomeEntrance );
+        OTDU_LOG_INFO( "FREERIDE: story step 12: 300 s over, the GPS is set again\n" );
     }
     // Step 12 tick: under 40 m from the house -> step 13 "Igloo First Intro" (CINE kind 0x2b).
     const Vector3f car = carWorld.getTranslation();
@@ -7033,6 +7338,14 @@ void GMFreeRide::loadOccupants() {
         if ( !bPassengerSeated ) {
             OTDU_LOG_WARN( "FREERIDE: passenger STO_Tess_Phone not loaded\n" );
         }
+    }
+    // Steps 8 / 9: Todd (0xadd890), step 12: Marco Luzzini in his own car (0xadf046) [CODE].
+    const char *pStoryPassenger = ( storyStep == 8 || storyStep == 9 ) && islandName == "ibiza" ? "SPT_Todd_Bishop"
+                                  : storyCarOverride >= 0                                        ? "SPT_Marco_Luzzini"
+                                                                                                 : nullptr;
+    if ( pStoryPassenger != nullptr && testCarOverride < 0 ) {
+        bPassengerSeated = passenger.load( avatars, pStoryPassenger, SeatedAvatar::eSeat::Passenger, driverBank );
+        OTDU_LOG_INFO( "FREERIDE: story passenger '%s' %s\n", pStoryPassenger, bPassengerSeated ? "seated" : "not loaded" );
     }
     if ( !bDriverSeated ) {
         OTDU_LOG_WARN( "FREERIDE: driver avatar '%s' not loaded\n", config.c_str() );
@@ -7744,7 +8057,7 @@ void GMFreeRide::tick( float deltaTime ) {
         raceResultDelay -= deltaTime;
         if ( raceResultDelay < 0.0f ) {
             hud.setRacePosition( 0, 0 );
-            if ( raceResult.open( raceResultInfo ) ) {
+            if ( raceResult.open( raceResultInfo ) || playPrizeOfRace() ) {
                 return;
             }
         }
@@ -9322,7 +9635,7 @@ void GMFreeRide::tick( float deltaTime ) {
             updateRaceGates();
             tickTessMission( deltaTime );
             tickFrogTutorial( deltaTime );
-            tickHawaiFirstFreeride();
+            tickHawaiFirstFreeride( deltaTime );
             tickJaneMission( deltaTime );
             tickOutlawChase( deltaTime );
             float raceTime = 0.0f;
@@ -9694,7 +10007,7 @@ void GMFreeRide::tick( float deltaTime ) {
     hud.tick( deltaTime, hudState );
     {
         PhoneCalls::Context phoneContext;
-        phoneContext.bFreeDriving = state == eState::Drive;
+        phoneContext.bFreeDriving = state == eState::Drive && !bJaneMission; // no call asking for her with Jane in the car
         phoneContext.StoryStep = GetPlayerProfile().StoryStep;
         phoneContext.Island = ToLower( islandName );
         for ( const DuelSpot &duel : duelSpots ) {
@@ -9709,7 +10022,7 @@ void GMFreeRide::tick( float deltaTime ) {
         phoneCalls.tick( deltaTime, phoneContext, hud );
         // The save's drive (docs/state/main.md): where and how the car is, kept in the profile
         // every free-roam frame so any save - the pause menu's, a shop's - carries it.
-        if ( phoneContext.bFreeDriving && car.isLoaded() ) {
+        if ( state == eState::Drive && car.isLoaded() ) {
             PlayerProfile::LastDriveState &drive = GetPlayerProfile().LastDrive;
             const Vector3f at = carWorld.getTranslation();
             const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
@@ -10089,6 +10402,14 @@ void GMFreeRide::tick( float deltaTime ) {
                 }
             }
         }
+        if ( bPendingCredits && mapScreen.isLoaded() && ++creditsFrames == 90 ) {
+            bPendingCredits = false;
+            OTDU_LOG_INFO( "FREERIDE: the game is won -> the credits\n" );
+            mapScreen.resetCamera( carWorld.getTranslation() );
+            mapScreen.setPlayerInfo( setup.Db.ModelName, 0.0 );
+            mapScreen.setStartCamera( camera );
+            mapScreen.openFinaleCredits();
+        }
         if ( pendingQuest == "jane" && ++questFrames == 60 ) {
             pendingQuest.clear();
             startJaneMission( false ); // the intro scene just ended with the car at the start gate
@@ -10215,6 +10536,10 @@ void GMFreeRide::tick( float deltaTime ) {
             GetPlayerProfile().StoryStep = 10;
             if ( !ApplyStoryGrants() ) {
                 SaveProfile( "story step 10: arrived at the caravan" );
+            }
+            if ( bPassengerSeated && !bSchoolInstructor ) {
+                passenger.unload(); // Todd gets out
+                bPassengerSeated = false;
             }
             hud.showGoal( "Home sweet home : Caravan" ); // [DATA] the step's own name
             OTDU_LOG_INFO( "FREERIDE: story step 9 -> 10 'Home sweet home : Caravan', the caravan is your home\n" );
