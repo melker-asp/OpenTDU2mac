@@ -39,6 +39,7 @@ constexpr uint8_t kSamplerLinearClampUV = 5 + 3 * 2 + 2;
 constexpr uint64_t kGroundShaderSet = 0xb0f1234b0f123473ull;
 constexpr uint64_t kGroundHMShaderSet = 0xa0a0a1a1a2a2a3a3ull;
 constexpr uint64_t kRoadShaderSet = 0xc8ad93c95455291bull;
+constexpr uint64_t kSpriteShaderSet = 0xfcdaa96bdeadbeefull; // TD_Sprite
 // The architecture family (the material census, BuildRoadIndex -loggrass):
 // village models, walls, tracts, ruins ('Village_Bandero', 'SF_Wall_Stone',
 // 'FU_TractA'...). The village streets / plazas are up-facing geometry in
@@ -815,6 +816,16 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
     }
     const float tileSize = kTileQuads * terrain.Spacing;
     uint32_t runFirst = 0, runEnd = 0; // the indices waiting to be drawn
+    static const bool bHoleTest = CmdLine::HasArg( "-terrainholetest" );
+    const bool bKeepSkipped = bHoleTest && renderer.isDepthOnly();
+    const auto skip = [&]( uint32_t first, uint32_t end ) {
+        if ( bKeepSkipped ) {
+            SkippedGround skipped = { mesh, &material, origin };
+            skipped.Mesh.FirstIndex = first;
+            skipped.Mesh.IndexCount = end - first;
+            skippedGround.push_back( skipped );
+        }
+    };
     const auto flush = [&]() {
         if ( runEnd > runFirst ) {
             mesh.FirstIndex = runFirst;
@@ -823,10 +834,13 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         }
     };
     constexpr float kPad = 1.0f; // m, against rounding
-    // The occlusion grid is a few frames old, so a tile that comes into view
-    // can be that late. Beyond this distance that is a sliver of the horizon,
-    // close by it would be a hole in the ground.
-    constexpr float kOccludeDistance = 1000.0f;
+    // The occlusion grid is not asked: it is 2-3 frames old, and at a street
+    // corner a tile it calls hidden can already be in sight. Even beyond 1 km
+    // that was a hole of up to 6,900 of 256,000 pixels for a frame or two
+    // (-terrainholetest). -terrainocclude [m] asks it from that distance on.
+    static const float occludeDistance = CmdLine::HasArg( "-terrainocclude" )
+                                             ? static_cast<float>( Max( 1, CmdLine::GetArgInt( "-terrainocclude", 1000 ) ) )
+                                             : 1e9f;
     const Vector3f camera = renderer.getSceneParams().CameraPosition;
     for ( uint32_t tile = 0; tile < kNumTiles; tile++ ) {
         const uint32_t first = tiles.First[tile], end = tiles.First[tile + 1];
@@ -837,13 +851,17 @@ void EdenWorld::drawHeightfield( EdenRenderer &renderer, Heightfield &terrain, G
         const float z = origin.z + static_cast<float>( tile / kTilesPerSide ) * tileSize;
         const Vector3f boxMin( x - kPad, origin.y + terrain.TileHeights[tile * 2] - kPad, z - kPad );
         const Vector3f boxMax( x + tileSize + kPad, origin.y + terrain.TileHeights[tile * 2 + 1] + kPad, z + tileSize + kPad );
-        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) ) {
+        // -terrainholecontrol: leaves out tiles in sight, to see the test find them.
+        static const bool bHoleControl = CmdLine::HasArg( "-terrainholecontrol" );
+        if ( !renderer.isWorldBoxInFrustum( boxMin, boxMax ) || ( bHoleControl && tile % 11 == 0 ) ) {
+            skip( first, end );
             continue;
         }
-        // Behind the buildings (main view): far tiles only, see kOccludeDistance.
+        // Behind the buildings (main view), see occludeDistance.
         const float dx = Max( 0.0f, Max( boxMin.x - camera.x, camera.x - boxMax.x ) );
         const float dz = Max( 0.0f, Max( boxMin.z - camera.z, camera.z - boxMax.z ) );
-        if ( dx * dx + dz * dz > kOccludeDistance * kOccludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
+        if ( dx * dx + dz * dz > occludeDistance * occludeDistance && renderer.isOccluded( boxMin, boxMax ) ) {
+            skip( first, end );
             continue;
         }
         if ( first != runEnd ) {
@@ -912,6 +930,16 @@ bool EdenWorld::initialize( EdenRenderer &renderer, const char *pIsland ) {
                 }
             }
             applyVisibility( libraryModel );
+            // The light cones under the street lamps (FX_SHAFT) are TD_Sprite materials of the lamp models. The model
+            // instance setup (0x98ac80) sets mat+0x335 on every TD_Sprite [CODE] = switch 37, which selects the
+            // permutation with __Instance_Color (rgb * w, w) - updateLampBeams writes it (night_lighting_spec 5).
+            for ( EdenMaterial &material : libraryModel.getMaterials() ) {
+                if ( material.ShaderSetGUID == kSpriteShaderSet ) {
+                    material.Spec[37] = 1;
+                    renderer.updateProgram( material );
+                    lampBeamMaterials.push_back( &material );
+                }
+            }
             // The library materials are shared by every instance: the neon
             // set value is written in place (neon_spec 2).
             if ( !CmdLine::HasArg( "-noworldneons" ) ) {
@@ -1367,6 +1395,18 @@ const std::vector<const EdenMaterial *> &EdenWorld::getInstanceBlinkMaterials( u
     return list;
 }
 
+void EdenWorld::updateLampBeams( const WeatherPreset *pWeather ) {
+    // outside_lightbeam_intensity [DATA game_weathers.xmb]: Ibiza 1.3 at night and 0 on a clear day, casino 0.35 at
+    // night. FUN_009871c0 reads it for the .pmi instances [CODE]; that it ends up in the instance colour's w is [INF]
+    // (the submit is encrypted). Without a weather or the key the cones keep their own brightness.
+    static const bool bLampDay = CmdLine::HasArg( "-lampday" );
+    const float intensity = pWeather != nullptr ? pWeather->getFloat( "outside_lightbeam_intensity", 1.0f ) : 1.0f;
+    lampBeamIntensity = bLampDay ? Max( intensity, 1.0f ) : intensity;
+    for ( EdenMaterial *pMaterial : lampBeamMaterials ) {
+        pMaterial->StageConstants[0]["__Instance_Color"] = { Vector4f( 1.0f, 1.0f, 1.0f, lampBeamIntensity ) };
+    }
+}
+
 void EdenWorld::updateNeons( const WeatherPreset *pWeather, float deltaTime ) {
     static const bool bDisabled = CmdLine::HasArg( "-noworldneons" ); // no world neon registration / update
     if ( bDisabled ) {
@@ -1649,6 +1689,9 @@ void EdenWorld::drawInstances( EdenRenderer &renderer, Sector &sector, const Vec
                 if ( !bNightLights && material.ShaderSetGUID == kLampShaderSet ) {
                     continue;
                 }
+                if ( lampBeamIntensity <= 0.0f && material.ShaderSetGUID == kSpriteShaderSet ) {
+                    continue; // the lamps' light cones by day (updateLampBeams)
+                }
                 if ( !items[item].ImpostorIndices.empty() ) {
                     // -logimpostors: the impostor card against the node's LOD0
                     // bounds (is the card the tree's size?), once per node.
@@ -1744,6 +1787,11 @@ void EdenWorld::destroy() {
     sectors.clear();
     areas.clear();
     failedSectors.clear();
+    // These point into the library / actor materials freed below (an island change loads the next world into this object).
+    sharedNeonMaterials.clear();
+    lampBeamMaterials.clear();
+    libraryNodeBlinks.clear();
+    actorModelBlinks.clear();
     libraryModel.destroy();
     libraryNodes.clear();
     signFaces.destroy();
@@ -3462,7 +3510,28 @@ void EdenWorld::destroyHeightfieldRt( Heightfield &terrain ) {
     }
 }
 
+void EdenWorld::drawSkippedGround( EdenRenderer &renderer ) {
+    for ( const SkippedGround &skipped : skippedGround ) {
+        renderer.draw( skipped.Mesh, *skipped.pMaterial, Matrix4x4f::Translation( skipped.Origin ) );
+    }
+}
+
+void EdenWorld::drawLoweredGround( EdenRenderer &renderer, float depth ) {
+    for ( const auto &pArea : areas ) {
+        if ( !pArea->Terrain.Materials.empty() ) {
+            EdenMesh mesh = pArea->Terrain.Mesh;
+            mesh.pIndexBuffer = pGridIndices;
+            mesh.IndexCount = numGridIndices;
+            renderer.draw( mesh, pArea->Terrain.Materials[0],
+                           Matrix4x4f::Translation( pArea->Origin - Vector3f( 0.0f, depth, 0.0f ) ) );
+        }
+    }
+}
+
 void EdenWorld::draw( EdenRenderer &renderer, const Vector3f &cameraPosition ) {
+    if ( renderer.isDepthOnly() ) {
+        skippedGround.clear();
+    }
     static const bool bNoAreas = CmdLine::HasArg( "-noareas" );
     static const bool bNoTerrain = CmdLine::HasArg( "-noterrain" );
     static const bool bNoObjects = CmdLine::HasArg( "-noobjects" );

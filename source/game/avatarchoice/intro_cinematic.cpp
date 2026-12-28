@@ -367,6 +367,7 @@ void IntroCinematic::unload() {
     interiorSetStart = 0;
     entityPlacements.clear();
     cinCarHashcodes.clear();
+    cinCarIds.clear();
     carActorName.clear();
     actorMessages.clear();
     sets.clear();
@@ -3125,6 +3126,11 @@ bool IntroCinematic::loadCar( const CinematicCar::Desc &desc, const std::string 
     return true;
 }
 
+int32_t IntroCinematic::getCinCarId( const std::string &entity ) const {
+    auto it = cinCarIds.find( entity );
+    return it != cinCarIds.end() ? it->second : -1;
+}
+
 bool IntroCinematic::loadRivalCar( const CinematicCar::Desc &desc, const std::string &actor ) {
     rivalActorName = actor;
     bRivalEnvironment = false;
@@ -4270,6 +4276,7 @@ void IntroCinematic::loadSets( const XmbDocument &entities ) {
             }
             if ( strcmp( pArray, "ArrayOf_Entity__CinCar" ) == 0 ) {
                 cinCarHashcodes[entry["__Name"].asString()] = entry["__Hc"].asUInt64();
+                cinCarIds[entry["__Name"].asString()] = static_cast<int32_t>( entry["id_car"].asInt() );
             } else {
                 posCamNames[entry["__Hc"].asUInt64()] = entry["__Name"].asString();
                 posCamCameraHashcodes[entry["__Name"].asString()] = entry["Camera"].asUInt64();

@@ -42,6 +42,7 @@ constexpr size_t kMaxBookmarks = 32; // the dev build's "my spots" cap (docs/re/
 namespace {
 constexpr float kMapWidth = 1280.0f; // the flat map is laid out on a 16:9 virtual canvas
 constexpr float kMapHeight = 720.0f;
+constexpr float kMenuX = 860.0f, kMenuY = 250.0f, kMenuWidth = 360.0f, kMenuRowHeight = 46.0f; // the OK menu
 constexpr float kStageWidth = 1280.0f; // MAP.vmf's stage (the 16:9 band is y 120..840)
 constexpr float kStageHeight = 960.0f;
 // Stage px <-> the 1280x720 map canvas, through the UI layout mapping (the
@@ -337,6 +338,12 @@ void MapScreen::open() {
     PlayFirstLabel( player, kOpenLabels, sizeof( kOpenLabels ) / sizeof( kOpenLabels[0] ), "open" );
 }
 
+void MapScreen::openFinaleCredits() {
+    open();
+    bFinaleCredits = bOpen;
+    finaleTimer = 0.0f;
+}
+
 void MapScreen::openContest( const ContestInfo &info ) {
     open();
     contest = info;
@@ -510,6 +517,7 @@ void MapScreen::close() {
     }
     PlayFirstLabel( player, kCloseLabels, sizeof( kCloseLabels ) / sizeof( kCloseLabels[0] ), "close" );
     bClosing = true;
+    bFinaleCredits = false;
     closeTimer = kCloseDuration;
 }
 
@@ -531,6 +539,18 @@ void MapScreen::tick( float deltaTime ) {
         if ( creditsY < creditsEndY ) {
             player.invoke( "/credits", "Close", {} );
             closeCreditsState();
+        }
+    }
+    if ( bFinaleCredits && !bClosing ) {
+        if ( openTicks == 80 ) {
+            openCredits(); // once the open animation has run (as -mapcredits)
+        }
+        finaleTimer = bCreditsOpen && bCreditsBuilt ? 0.0f : finaleTimer + deltaTime;
+        if ( finaleTimer > 5.0f ) {
+            OTDU_LOG_WARN( "MapScreen: no credits roll, back to the drive\n" );
+            if ( !onBack() ) {
+                close();
+            }
         }
     }
     // Tabs: LB / RB (keyboard Q / E) call the tab row's own Move('left' /
@@ -737,9 +757,9 @@ void MapScreen::draw( Renderer2D &renderer ) {
         auto rgba = []( uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255 ) { return r | ( g << 8 ) | ( b << 16 ) | ( a << 24 ); };
         renderer.begin( 1280.0f, 720.0f );
         if ( bMenuOpen ) {
-            const float rowHeight = 46.0f;
-            const float w = 360.0f, h = 24.0f + rowHeight * static_cast<float>( menuRows.size() );
-            const float x0 = 860.0f, y0 = 250.0f;
+            const float rowHeight = kMenuRowHeight;
+            const float w = kMenuWidth, h = 24.0f + rowHeight * static_cast<float>( menuRows.size() );
+            const float x0 = kMenuX, y0 = kMenuY;
             renderer.drawRect( Rect2D( x0, y0, w, h ), rgba( 14, 18, 24, 235 ) );
             renderer.drawRectOutline( Rect2D( x0, y0, w, h ), 2.0f, rgba( 200, 200, 200 ) );
             for ( size_t i = 0; i < menuRows.size(); i++ ) {
@@ -831,6 +851,30 @@ void MapScreen::menuMove( int32_t step ) {
     if ( menuSelection != previous ) {
         PlayFrontEndCue( "move" );
     }
+}
+
+// The pointer on the 1280 x 720 canvas.
+static void MouseOnCanvas( float &outX, float &outY ) {
+    const float backbufferWidth = Max( static_cast<float>( gpRender->getBackbufferWidth() ), 1.0f );
+    const float backbufferHeight = Max( static_cast<float>( gpRender->getBackbufferHeight() ), 1.0f );
+    float x0 = 0.0f, y0 = 0.0f, width = 1.0f, height = 1.0f; // shares of the window
+    GetUiCanvasRect( backbufferWidth, backbufferHeight, x0, y0, width, height );
+    outX = ( gpInput->getMouseX() / backbufferWidth - x0 ) / Max( width, 1e-6f ) * kMapWidth;
+    outY = ( gpInput->getMouseY() / backbufferHeight - y0 ) / Max( height, 1e-6f ) * kMapHeight;
+}
+
+bool MapScreen::menuMouse() {
+    if ( !bMenuOpen || !( gpInput->wasMouseMoved() || gpInput->wasMouseClicked() ) ) {
+        return false;
+    }
+    float x = 0.0f, y = 0.0f;
+    MouseOnCanvas( x, y );
+    const int32_t row = static_cast<int32_t>( floorf( ( y - kMenuY - 12.0f ) / kMenuRowHeight ) );
+    if ( x < kMenuX || x > kMenuX + kMenuWidth || row < 0 || row >= static_cast<int32_t>( menuRows.size() ) ) {
+        return false;
+    }
+    menuMove( row - menuSelection );
+    return gpInput->wasMouseClicked();
 }
 
 bool MapScreen::menuAccept() {
@@ -1053,16 +1097,28 @@ int32_t MapScreen::takeZoomStep( float deltaTime ) {
                            gpInput->getAnalog( eInputAction::IA_CarBrake ), zoomHoldTime );
         }
     }
-    if ( wheel > 0.0f ) {
-        step = 1;
-    } else if ( wheel < 0.0f ) {
-        step = -1;
+    // A trackpad sends a scroll as many small parts of a notch, and goes on for a moment after the fingers leave it:
+    // one step per whole notch and not more than one in 0.25 s, or a single swipe runs through all four levels.
+    wheelTimer = Max( 0.0f, wheelTimer - deltaTime );
+    wheelIdle = wheel == 0.0f ? wheelIdle + deltaTime : 0.0f;
+    wheelNotches = wheelIdle > 0.3f ? 0.0f : wheelNotches + wheel;
+    bWheelStep = false;
+    if ( wheelTimer <= 0.0f && std::fabs( wheelNotches ) >= 1.0f ) {
+        step = wheelNotches > 0.0f ? 1 : -1;
+        bWheelStep = true;
+        wheelNotches = 0.0f;
+        wheelTimer = 0.25f;
+    } else if ( wheelTimer > 0.0f ) {
+        wheelNotches = 0.0f;
     }
     // LT / RT (the game's CAR_ACCEL / CAR_BRAKE triggers; Up / Down on the
     // keyboard) are analog: getAnalog() is the only way to see them, and
     // wasPressed() never fires for an axis.
-    const bool bIn = gpInput->getAnalog( eInputAction::IA_CarAccel ) > 0.5f;
-    const bool bOut = gpInput->getAnalog( eInputAction::IA_CarBrake ) > 0.5f;
+    // The arrow keys are accelerate / brake and menu up / down at the same time: here they move the cursor, and only
+    // the other keys of the pedals (W / S) zoom. Without this Down on the whole island starts the credits.
+    const bool bArrows = gpInput->isDown( eInputAction::IA_MenuUp ) || gpInput->isDown( eInputAction::IA_MenuDown );
+    const bool bIn = !bArrows && gpInput->getAnalog( eInputAction::IA_CarAccel ) > 0.5f;
+    const bool bOut = !bArrows && gpInput->getAnalog( eInputAction::IA_CarBrake ) > 0.5f;
     if ( bIn || bOut ) {
         const bool bSame = ( bIn && bZoomInHeld ) || ( bOut && bZoomOutHeld );
         if ( !bSame ) {
@@ -1097,7 +1153,7 @@ void MapScreen::updateIslandView( float deltaTime ) {
     // island, then three tilted 3D views. LT / RT (accel / brake keys) or the
     // wheel step one level; a step zooms to the cursor.
     const int32_t step = takeZoomStep( deltaTime );
-    if ( step < 0 && zoomLevel == 0 ) {
+    if ( step < 0 && zoomLevel == 0 && !bWheelStep ) { // (not on the wheel: a scroll goes too far too easily)
         // The retail easter egg: zooming out past the furthest level rolls the
         // credits over the map (owner report: it reads as the game hanging -
         // the map dims, only a small Back hint stays, and the roll runs
@@ -1158,6 +1214,71 @@ void MapScreen::updateIslandView( float deltaTime ) {
         const float panStep = 0.5f * kMapHeight / mapScale * deltaTime;
         center.x = Clamp( center.x + panX * panStep, 0.0f, extentX );
         center.z = Clamp( center.z + panY * panStep, 0.0f, extentZ );
+    }
+    updateMouse();
+}
+
+void MapScreen::updateMouse() {
+    float previousX = mouseX, previousY = mouseY;
+    MouseOnCanvas( mouseX, mouseY );
+    // The tab row and the prompt bar are not the map. The movie gets the pointer only (hover): its own buttons would
+    // run Back and OK a second time, and open the filter panel, which the game does not have yet.
+    const bool bOnTabs = mouseY < 118.0f, bOnBar = mouseY > kMapHeight - 105.0f;
+    if ( isUiShown() && ( bOnTabs || bOnBar || bMouseOnFrame ) ) {
+        player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), gpInput->wasMouseMoved(), false, false );
+    }
+    bMouseOnFrame = bOnTabs || bOnBar;
+    if ( isUiShown() && bMouseOnFrame && gpInput->wasMouseClicked() ) {
+        float stageX = 0.0f, stageY = 0.0f, x = 0.0f, y = 0.0f;
+        player.getMouseStagePosition( stageX, stageY );
+        const auto isOn = [&]( const char *pGlyph ) {
+            return player.getClipStagePosition( pGlyph, x, y ) && stageX > x - 25.0f && stageX < x + 90.0f &&
+                   std::fabs( stageY - y ) < 28.0f;
+        };
+        if ( bOnBar ) {
+            bMouseAccept = isOn( "/help/txt/a_" );
+            bMouseBack = !bMouseAccept && isOn( "/help/txt/b_" );
+        } else if ( !bContest && !isCardExtended() && player.getClipStagePosition( "/presets", x, y ) ) {
+            const int32_t tab = static_cast<int32_t>( floorf( ( stageX - x - 124.75f ) / 63.0f + 0.5f ) ); // bt_0 .. bt_5 [DATA]
+            if ( tab >= 0 && tab <= 5 && tab != currentTab && std::fabs( stageY - y - 108.0f ) < 30.0f ) {
+                player.setVariableNumber( "/presets:num_ic_tmp", tab );
+                player.invoke( "/presets", "Clic", {} );
+            }
+        }
+    }
+    if ( !isUiShown() || isCardExtended() || bContest || ( bMouseOnFrame && !bMouseHeld ) ) {
+        bMouseHeld = false;
+        return;
+    }
+    if ( gpInput->wasMouseClicked() ) {
+        bMouseHeld = true;
+        bMouseDragged = false;
+        mousePressX = previousX = mouseX;
+        mousePressY = previousY = mouseY;
+    }
+    if ( zoomLevel == 0 ) {
+        if ( gpInput->wasMouseMoved() || gpInput->wasMouseClicked() ) {
+            cursorX = Clamp( mouseX, 100.0f, kMapWidth - 100.0f );
+            cursorY = Clamp( mouseY, 120.0f, kMapHeight - 110.0f );
+        }
+    } else if ( bMouseHeld ) {
+        if ( std::fabs( mouseX - mousePressX ) + std::fabs( mouseY - mousePressY ) > 8.0f ) {
+            bMouseDragged = true;
+        }
+        if ( bMouseDragged ) {
+            center.x = Clamp( center.x - ( mouseX - previousX ) / mapScale, 0.0f, extentX );
+            center.z = Clamp( center.z - ( mouseY - previousY ) / mapScale, 0.0f, extentZ );
+        }
+    }
+    if ( bMouseHeld && gpInput->wasMouseReleased() ) {
+        bMouseHeld = false;
+        const float dx = mouseX - cursorX, dy = mouseY - cursorY;
+        if ( zoomLevel == 0 || ( !bMouseDragged && dx * dx + dy * dy < 40.0f * 40.0f ) ) {
+            bMouseAccept = true;
+        } else if ( !bMouseDragged ) {
+            center.x = Clamp( center.x + dx / mapScale, 0.0f, extentX );
+            center.z = Clamp( center.z + dy / mapScale, 0.0f, extentZ );
+        }
     }
 }
 
@@ -1943,6 +2064,10 @@ void MapScreen::closeCreditsState() {
     PlayFirstLabel( player, kOpenLabels, sizeof( kOpenLabels ) / sizeof( kOpenLabels[0] ), "open" );
     buildSpots();
     bCreditsOpen = false;
+    OTDU_LOG_INFO( "MapScreen: credits closed\n" );
+    if ( bFinaleCredits ) {
+        close();
+    }
 }
 
 void MapScreen::openCredits() {
@@ -2986,6 +3111,7 @@ void MapScreen::loadRoads( const std::string &island ) {
     roadNodeKinds.clear();
     roadLinks.clear();
     roadEdges.clear();
+    targetEdge = -1;
     bAreasBuilt = false;
     pendingEvents.clear();
     roadShapes.clear();
@@ -3653,11 +3779,47 @@ void MapScreen::toggleTarget() {
         return;
     }
     target = roadNodes[best];
+    targetEdge = -1;
     bHasTarget = true;
     computeRoute();
     OTDU_LOG_INFO( "MapScreen: destination %s at (%.0f, %.0f), %.0f m from the cursor, route %.0f m\n",
                    snapSpot >= 0 ? "on a shop" : ( snapRoad >= 0 ? "on a road" : "on the map" ), target.x, target.z,
                    bestDistance, routeLength );
+}
+
+int32_t MapScreen::nearestEdge( const Vector3f &position, float search, size_t &outSegment, float &outAlong,
+                                Vector3f &outPoint ) const {
+    int32_t edge = -1;
+    float bestDistance = search * search;
+    for ( size_t e = 0; e < roadEdges.size(); e++ ) {
+        const std::array<float, 4> &box = edgeBoxes[e];
+        if ( position.x < box[0] - search || position.x > box[2] + search ||
+             position.z < box[1] - search || position.z > box[3] + search ) {
+            continue;
+        }
+        const std::vector<Vector3f> &shape = roadShapes[e];
+        float walked = 0.0f;
+        for ( size_t k = 0; k + 1 < shape.size(); k++ ) {
+            const Vector3f &a = shape[k];
+            const Vector3f &b = shape[k + 1];
+            const float abx = b.x - a.x, abz = b.z - a.z;
+            const float lengthSquared = abx * abx + abz * abz;
+            float t = lengthSquared > 0.0001f ? ( ( position.x - a.x ) * abx + ( position.z - a.z ) * abz ) / lengthSquared : 0.0f;
+            t = Clamp( t, 0.0f, 1.0f );
+            const float dx = position.x - ( a.x + abx * t ), dz = position.z - ( a.z + abz * t );
+            const float d = dx * dx + dz * dz;
+            const float segmentLength = std::sqrt( lengthSquared );
+            if ( d < bestDistance ) {
+                bestDistance = d;
+                edge = static_cast<int32_t>( e );
+                outSegment = k;
+                outAlong = walked + t * segmentLength;
+                outPoint = Vector3f( a.x + abx * t, a.y + ( b.y - a.y ) * t, a.z + abz * t );
+            }
+            walked += segmentLength;
+        }
+    }
+    return edge;
 }
 
 void MapScreen::computeRoute() {
@@ -3683,7 +3845,7 @@ void MapScreen::computeRoute() {
         }
         return best;
     };
-    const int32_t to = nearest( target );
+    int32_t to = targetEdge >= 0 ? roadEdges[targetEdge].first : nearest( target );
     if ( to < 0 ) {
         return;
     }
@@ -3695,38 +3857,7 @@ void MapScreen::computeRoute() {
     size_t startSegment = 0;
     float startAlong = 0.0f;
     Vector3f startPoint = playerPosition;
-    {
-        constexpr float kSearch = 400.0f;
-        float bestDistance = kSearch * kSearch;
-        for ( size_t e = 0; e < roadEdges.size(); e++ ) {
-            const std::array<float, 4> &box = edgeBoxes[e];
-            if ( playerPosition.x < box[0] - kSearch || playerPosition.x > box[2] + kSearch ||
-                 playerPosition.z < box[1] - kSearch || playerPosition.z > box[3] + kSearch ) {
-                continue;
-            }
-            const std::vector<Vector3f> &shape = roadShapes[e];
-            float walked = 0.0f;
-            for ( size_t k = 0; k + 1 < shape.size(); k++ ) {
-                const Vector3f &a = shape[k];
-                const Vector3f &b = shape[k + 1];
-                const float abx = b.x - a.x, abz = b.z - a.z;
-                const float lengthSquared = abx * abx + abz * abz;
-                float t = lengthSquared > 0.0001f ? ( ( playerPosition.x - a.x ) * abx + ( playerPosition.z - a.z ) * abz ) / lengthSquared : 0.0f;
-                t = Clamp( t, 0.0f, 1.0f );
-                const float dx = playerPosition.x - ( a.x + abx * t ), dz = playerPosition.z - ( a.z + abz * t );
-                const float d = dx * dx + dz * dz;
-                const float segmentLength = std::sqrt( lengthSquared );
-                if ( d < bestDistance ) {
-                    bestDistance = d;
-                    startEdge = static_cast<int32_t>( e );
-                    startSegment = k;
-                    startAlong = walked + t * segmentLength;
-                    startPoint = Vector3f( a.x + abx * t, a.y + ( b.y - a.y ) * t, a.z + abz * t );
-                }
-                walked += segmentLength;
-            }
-        }
-    }
+    startEdge = nearestEdge( playerPosition, 400.0f, startSegment, startAlong, startPoint );
     const int32_t from = startEdge < 0 ? nearest( playerPosition ) : -1;
     if ( startEdge < 0 && from < 0 ) {
         return;
@@ -3755,7 +3886,8 @@ void MapScreen::computeRoute() {
         if ( top.first > dist[top.second] ) {
             continue;
         }
-        if ( top.second == to ) {
+        if ( targetEdge < 0 ? top.second == to
+                            : top.first >= Max( dist[roadEdges[targetEdge].first], dist[roadEdges[targetEdge].second] ) ) {
             break;
         }
         for ( const auto &link : roadLinks[top.second] ) {
@@ -3767,10 +3899,25 @@ void MapScreen::computeRoute() {
             }
         }
     }
+    // A target on a link: over the end that makes the shorter way.
+    if ( targetEdge >= 0 ) {
+        const int32_t a = roadEdges[targetEdge].first, b = roadEdges[targetEdge].second;
+        to = dist[b] + Max( 0.0f, edgeLengths[targetEdge] - targetAlong ) < dist[a] + targetAlong ? b : a;
+    }
     std::vector<Vector3f> path;
     std::vector<std::pair<size_t, int32_t>> nodeAt; // (index in path, road node) of the junctions passed
     path.push_back( Vector3f( playerPosition.x, 0.0f, playerPosition.z ) );
-    if ( dist[to] < 1e29f ) {
+    if ( targetEdge >= 0 && targetEdge == startEdge ) {
+        // Both on the same link: straight along it.
+        const std::vector<Vector3f> &shape = roadShapes[startEdge];
+        path.push_back( startPoint );
+        for ( size_t k = startSegment + 1; k <= targetSegment; k++ ) {
+            path.push_back( shape[k] );
+        }
+        for ( size_t k = startSegment; k > targetSegment; k-- ) {
+            path.push_back( shape[k] );
+        }
+    } else if ( dist[to] < 1e29f ) {
         std::vector<int32_t> nodes;
         for ( int32_t node = to; node >= 0; node = previous[node] ) {
             nodes.push_back( node );
@@ -3810,6 +3957,20 @@ void MapScreen::computeRoute() {
             }
             if ( i + 2 < nodes.size() ) {
                 nodeAt.emplace_back( path.size() - 1, nodes[i + 1] );
+            }
+        }
+        if ( targetEdge >= 0 ) {
+            // The last part, from the junction along the target's link.
+            if ( nodes.size() > 1 ) {
+                nodeAt.emplace_back( path.size() - 1, nodes.back() );
+            }
+            const std::vector<Vector3f> &shape = roadShapes[targetEdge];
+            if ( to == roadEdges[targetEdge].first ) {
+                path.insert( path.end(), shape.begin() + 1, shape.begin() + 1 + static_cast<ptrdiff_t>( targetSegment ) );
+            } else {
+                for ( size_t k = shape.size() - 1; k-- > targetSegment + 1; ) {
+                    path.push_back( shape[k] );
+                }
             }
         }
     }
@@ -4010,6 +4171,26 @@ void MapScreen::setTarget( const Vector3f &position ) {
         return;
     }
     target = roadNodes[best];
+    targetEdge = -1;
+    // The junction can be hundreds of metres from the place (Jane's finish gate): the route then ends on the road
+    // beside it [INF: the retail GPS end is in the encrypted band].
+    const float nodeDistance = std::sqrt( bestDistance );
+    size_t segment = 0;
+    float along = 0.0f;
+    Vector3f point;
+    const int32_t edge = nearestEdge( position, 200.0f, segment, along, point );
+    if ( edge >= 0 ) {
+        const float dx = point.x - position.x, dz = point.z - position.z;
+        const float edgeDistance = std::sqrt( dx * dx + dz * dz );
+        if ( edgeDistance + 20.0f < nodeDistance ) {
+            target = Vector3f( point.x, 0.0f, point.z );
+            targetEdge = edge;
+            targetSegment = segment;
+            targetAlong = along;
+        }
+        OTDU_LOG_INFO( "MapScreen: target (%.0f, %.0f): nearest junction %.0f m, nearest road %.0f m\n", position.x, position.z,
+                       nodeDistance, edgeDistance );
+    }
     bHasTarget = true;
     computeRoute();
 }

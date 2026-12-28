@@ -6,6 +6,7 @@
 #include "database/gs_database.h"
 #include "flash/gs_flash.h"
 #include "game/avatar/facefx.h"
+#include "game/key_hint.h"
 #include "game/player_profile.h"
 #include "game/skill_levels.h"
 #include "input/gs_input.h"
@@ -265,7 +266,8 @@ void SurgeryMenu::draw( Renderer2D &renderer ) {
     if ( messageTimer > 0.0f ) {
         renderer.drawText( pFont, message.c_str(), x0 + w * 0.5f, y0 + h - 84.0f, 24.0f, Rgba( 255, 210, 80 ), eTextAlign::TA_Center );
     }
-    renderer.drawText( pFont, "Left / Right: adjust   A: buy   X: tattoos   B: leave", x0 + w * 0.5f, y0 + h - 40.0f, 18.0f,
+    renderer.drawText( pFont, KeyHint( "Left / Right: adjust   A: buy   X: tattoos   B: leave",
+                                       "Left / Right: adjust   Enter: buy   X: tattoos   Esc: leave" ), x0 + w * 0.5f, y0 + h - 40.0f, 18.0f,
                        Rgba( 210, 210, 210 ), eTextAlign::TA_Center );
     renderer.end();
 }

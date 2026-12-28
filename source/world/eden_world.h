@@ -66,6 +66,13 @@ public:
     // Changes whenever the DRAWN sector set changes (a sector shown, revealed or
     // unloaded): the occlusion grid of an older set is not trusted (the coarse
     // area terrain a new sector replaces was still in its depth).
+    // -terrainholetest, inside the depth pre-pass of the main view, after
+    // draw(): the ground tiles that draw() left out (a pixel of them that
+    // passes the depth test is a hole in the picture), and the loaded areas'
+    // whole 24 m ground lowered by `depth` metres (visible where the ground
+    // is missing for any reason).
+    void drawSkippedGround( EdenRenderer &renderer );
+    void drawLoweredGround( EdenRenderer &renderer, float depth );
     inline uint32_t getDrawEpoch() const { return drawEpoch; }
     // Called when a sector / area object model has just loaded or is about to
     // be destroyed. EdenSceneView uses it to keep the NIGHTLMAP material list
@@ -148,6 +155,8 @@ public:
     // only at night (the weather hour rule of the car lights; -lampday keeps
     // them always on). Default off = lamps dark until a game mode says night.
     void setNightLights( bool bNight ) { bNightLights = bNight; }
+    // The light cones under the lamps: the weather's outside_lightbeam_intensity, call once per frame.
+    void updateLampBeams( const struct WeatherPreset *pWeather );
 
     static SectorId getSectorAt( const Vector3f &position );
     static Vector3f getSectorOrigin( const SectorId &id );
@@ -542,6 +551,8 @@ private:
     // Neon set materials of the shared models (library, actors): written in
     // place (the parameter is the same for every instance).
     std::vector<EdenMaterial *> sharedNeonMaterials;
+    std::vector<EdenMaterial *> lampBeamMaterials; // the library's TD_Sprite materials
+    float lampBeamIntensity = 1.0f;
     // Blinking materials drawn by a library node / an actor model (cache).
     std::unordered_map<int32_t, std::vector<const EdenMaterial *>> libraryNodeBlinks;
     std::unordered_map<int32_t, std::vector<const EdenMaterial *>> actorModelBlinks;
@@ -572,6 +583,12 @@ private:
     GPUBuffer *pIslandIndexBuffer = nullptr; // quads not covered by loaded areas
     uint32_t numIslandIndices = 0;
     GridTiles islandTiles;
+    struct SkippedGround {
+        EdenMesh Mesh;
+        const EdenMaterial *pMaterial = nullptr;
+        Vector3f Origin;
+    };
+    std::vector<SkippedGround> skippedGround; // of the last depth pre-pass, -terrainholetest only
     bool bIslandIndicesDirty = true;
     bool bIslandTerrainEnabled = false;
     bool bAreasEnabled = true;

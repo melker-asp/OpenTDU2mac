@@ -255,6 +255,7 @@ public:
     inline void setProjectiveTexture( GPUTexture *pTexture ) { pProjectiveTexture = pTexture; }
     // Depth only pass (Z pre-pass): color writes off, blended draws skipped.
     inline void setDepthOnly( bool bEnable ) { bDepthOnly = bEnable; }
+    inline bool isDepthOnly() const { return bDepthOnly; }
     // While set, every draw() goes to the hook instead of the material
     // pipelines (the per-object velocity pass, EdenSceneView::runObjectVelocity).
     using DrawHook =

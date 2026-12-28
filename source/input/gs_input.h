@@ -92,10 +92,16 @@ public:
     float getMouseX() const { return mouseX; }
     float getMouseY() const { return mouseY; }
     bool wasMouseClicked() const { return bMouseClicked; }
+    // The left button went up / the pointer moved this frame.
+    bool wasMouseReleased() const { return bMouseReleased; }
+    bool wasMouseMoved() const { return bMouseMoved; }
     // Relative mouse motion this frame (backbuffer pixels).
     float getMouseDeltaX() const { return mouseDeltaX; }
     float getMouseDeltaY() const { return mouseDeltaY; }
     bool isMouseButtonDown( int32_t button ) const;
+    // Walking: keep the pointer in the window (hidden) while the mouse turns the view, or the view stops turning when
+    // the pointer reaches the window's edge. Asked for every frame it is needed; the first frame without frees it.
+    void captureMouse() { bCaptureRequested = true; }
     // Gamepad sticks in [-1, 1] (dead zone applied; y up = -1 like SDL).
     float getLeftStickX() const { return leftStick[0]; }
     float getLeftStickY() const { return leftStick[1]; }
@@ -183,6 +189,11 @@ public:
     void setKeyboardBinding( eInputAction action, int32_t scancode );
     void clearKeyboardBinding( eInputAction action );
     const std::vector<PadBinding> &getPadBindings() const { return padBindings; }
+    // The name on the key, in the keyboard layout in use ("Return", "W").
+    static std::string GetKeyLabel( int32_t scancode );
+    // The label of the key an action of the key map ("CAR_HORN") is on now;
+    // a key outside the numpad first. Empty when it has none.
+    std::string getActionKeyLabel( const std::string &actionName ) const;
     const std::vector<int32_t> &getKeyboardScancodes( eInputAction action ) const {
         return bindings[static_cast<size_t>( action )].Scancodes;
     }
@@ -226,6 +237,10 @@ private:
     float mouseX;
     float mouseY;
     bool bMouseClicked;
+    bool bMouseReleased = false;
+    bool bMouseMoved = false;
+    bool bCaptureRequested = false;
+    bool bMouseCaptured = false;
     float injectedMouseX = 0.0f;
     float injectedMouseY = 0.0f;
     float mouseDeltaX = 0.0f;

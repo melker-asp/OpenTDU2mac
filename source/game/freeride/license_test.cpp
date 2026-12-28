@@ -2,6 +2,8 @@
 #include "license_test.h"
 #include "database/gs_database.h"
 
+#include <algorithm>
+
 namespace {
 constexpr float kCountdown = 3.0f;
 // A crossing further than this outside the gate is not an attempt at it (the
@@ -38,12 +40,15 @@ const char *LicenseResultText( LicenseTest::eResult result ) {
     case LicenseTest::eResult::Beaten: return "Beaten";
     case LicenseTest::eResult::HitCone: return "Hit a cone";
     case LicenseTest::eResult::HitCar: return "Hit a car";
+    case LicenseTest::eResult::NoPoints: return "Not enough points";
     default: return "";
     }
 }
 
 bool LicenseTest::start( const std::string &challengeName ) {
-    if ( !challenge.load( challengeName ) || challenge.getGates().size() < 2 ) {
+    // A speed challenge has the start gate only.
+    if ( !challenge.load( challengeName ) ||
+         challenge.getGates().size() < ( challenge.getMode() == Ig2Challenge::ModeSpeed ? 1u : 2u ) ) {
         return false;
     }
     bTimeLimit = true;
@@ -51,10 +56,8 @@ bool LicenseTest::start( const std::string &challengeName ) {
     offRoadPenalty = challenge.getValue( "offR", 0 ) > 0;
     penaltyPoints = 0.0f;
     bHold = false;
-    if ( challenge.getMode() == Ig2Challenge::ModeSpeed ) {
-        OTDU_LOG_WARN( "LicenseTest: %s is a speed challenge: its scoring is not decoded\n", challengeName.c_str() );
-        return false;
-    }
+    points = 0.0;
+    bScoring = false;
     sequence.clear();
     const size_t numGates = challenge.getGates().size();
     for ( int32_t lap = 0; lap < challenge.getLaps(); lap++ ) {
@@ -78,6 +81,11 @@ bool LicenseTest::start( const std::string &challengeName ) {
     time = 0.0f;
     bHasPrevious = false;
     bResultPending = false;
+    trapSpeeds.assign( isSpeedtrap() ? sequence.size() : 0, -1.0f );
+    if ( isSpeed() ) {
+        OTDU_LOG_INFO( "LicenseTest: %s: %.0f points from %.0f km/h in %.0f s\n", challengeName.c_str(), getPointsGoal(),
+                       getScoringSpeed() * 3.6f, challenge.getLimitMs() / 1000.0f );
+    }
     OTDU_LOG_INFO( "LicenseTest: %s '%s' - mode %d, %zu gate(s) x %d lap(s) = %zu, target %.2f s, limit %.0f s\n",
                    challengeName.c_str(), challenge.getTitle().c_str(), challenge.getMode(), numGates - 1,
                    challenge.getLaps(), sequence.size(), challenge.getTargetMs() / 1000.0f, challenge.getLimitMs() / 1000.0f );
@@ -156,7 +164,57 @@ void LicenseTest::abandon() {
     }
 }
 
-void LicenseTest::tick( float deltaTime, const Vector3f &carPosition ) {
+float LicenseTest::getTrapAverage() const {
+    float sum = 0.0f;
+    int32_t count = 0;
+    for ( const float speed : trapSpeeds ) {
+        if ( speed >= 0.0f ) {
+            sum += speed;
+            count++;
+        }
+    }
+    return count > 0 ? sum / static_cast<float>( count ) : 0.0f;
+}
+
+float LicenseTest::getTimeLeft() const {
+    return bTimeLimit && challenge.hasTimeLimit() ? Max( 0.0f, challenge.getLimitMs() / 1000.0f - time ) : -1.0f;
+}
+
+// A radar crossed anywhere on the road counts, from either side; the ones passed go to the front of the sequence, so the
+// step / next gate readouts stay those of the other challenges (the next radar: the first one left, in file order).
+void LicenseTest::tickSpeedtrap( const Vector3f &carPosition, float carSpeed ) {
+    const std::vector<Ig2Gate> &gates = challenge.getGates();
+    for ( size_t n = step; n < sequence.size(); n++ ) {
+        const Ig2Gate &gate = gates[sequence[n]];
+        const Vector3f a( previous.x - gate.Position.x, 0.0f, previous.z - gate.Position.z );
+        const Vector3f b( carPosition.x - gate.Position.x, 0.0f, carPosition.z - gate.Position.z );
+        const float da = a.dot( gate.Forward ), db = b.dot( gate.Forward );
+        if ( ( da < 0.0f ) == ( db < 0.0f ) || std::fabs( da - db ) < 1e-5f ) {
+            continue;
+        }
+        const Vector3f hit = a + ( b - a ) * ( da / ( da - db ) );
+        if ( std::fabs( hit.dot( gate.getRight() ) ) > getPassHalfWidth( sequence[n] ) ) {
+            continue;
+        }
+        std::rotate( sequence.begin() + static_cast<int64_t>( step ), sequence.begin() + static_cast<int64_t>( n ),
+                     sequence.begin() + static_cast<int64_t>( n ) + 1 );
+        trapSpeeds[step] = carSpeed;
+        passTimes.push_back( time );
+        GateEvent event;
+        event.Step = static_cast<int32_t>( step );
+        event.Time = time;
+        events.push_back( event );
+        step++;
+        OTDU_LOG_INFO( "LicenseTest: radar %zu / %zu (gate %zu) at %.2f s: %.1f km/h, average %.1f km/h\n", step,
+                       sequence.size(), sequence[step - 1], time, carSpeed * 3.6f, getTrapAverage() * 3.6f );
+        break;
+    }
+    if ( step >= sequence.size() ) {
+        finish( eResult::Passed );
+    }
+}
+
+void LicenseTest::tick( float deltaTime, const Vector3f &carPosition, float carSpeed ) {
     if ( stage == eStage::Countdown ) {
         if ( bHold ) {
             return;
@@ -174,8 +232,29 @@ void LicenseTest::tick( float deltaTime, const Vector3f &carPosition ) {
     }
     time += deltaTime;
     const int32_t limitMs = bTimeLimit && challenge.hasTimeLimit() ? challenge.getLimitMs() : 0;
+    if ( isSpeed() ) {
+        bScoring = carSpeed >= getScoringSpeed();
+        if ( bScoring ) {
+            points += static_cast<double>( carSpeed ) * 1000.0 * deltaTime;
+        }
+        if ( points >= getPointsGoal() ) {
+            finish( eResult::Passed );
+        } else if ( limitMs > 0 && time * 1000.0f > static_cast<float>( limitMs ) ) {
+            OTDU_LOG_INFO( "LicenseTest: %.0f of %.0f points\n", points, getPointsGoal() );
+            finish( eResult::NoPoints );
+        }
+        return;
+    }
     if ( limitMs > 0 && time * 1000.0f > static_cast<float>( limitMs ) ) {
         finish( eResult::OutOfTime );
+        return;
+    }
+    if ( isSpeedtrap() ) {
+        if ( bHasPrevious ) {
+            tickSpeedtrap( carPosition, carSpeed );
+        }
+        previous = carPosition;
+        bHasPrevious = true;
         return;
     }
     const std::vector<Ig2Gate> &gates = challenge.getGates();
@@ -229,9 +308,8 @@ void LicenseTest::tick( float deltaTime, const Vector3f &carPosition ) {
                 OTDU_LOG_INFO( "LicenseTest: gate %zu / %zu at %.2f s (%.1f m off centre)\n", step, sequence.size(), time,
                                lateral );
                 if ( step >= sequence.size() ) {
-                    // Time attack / licence test: the target time; race /
-                    // speedtrap: finished inside the limit (no opponents, the
-                    // trap score is not decoded) [INF].
+                    // Time attack / licence test: the target time; a race:
+                    // finished (its place comes from the opponents).
                     const int32_t targetMs = challenge.getTargetMs();
                     const bool bTimed = challenge.getMode() == Ig2Challenge::ModeTimeAttack;
                     finish( !bTimed || targetMs <= 0 || getFinalTime() * 1000.0f <= static_cast<float>( targetMs ) ? eResult::Passed
@@ -289,6 +367,9 @@ void LicenseTest::debugSkipTo( size_t newStep ) {
     newStep = Min( newStep, sequence.size() - 1 );
     while ( step < newStep ) {
         passTimes.push_back( time );
+        if ( step < trapSpeeds.size() ) {
+            trapSpeeds[step] = 0.0f;
+        }
         if ( challenge.isCircuit() && gatesPerLap > 0 && ( step + 1 ) % gatesPerLap == 0 ) {
             lapStarts.push_back( time );
             lapStart = time;

@@ -13,6 +13,7 @@
 #include "render/texture_cache.h"
 #include "system/cmd_line.h"
 
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 
 namespace {
@@ -966,7 +967,7 @@ void StickerShopUi::tick( float deltaTime ) {
     // (The right stick and the wheel are the editor's camera: GMFreeRide.)
     float ax = gpInput->getLeftStickX();
     float ay = gpInput->getLeftStickY();
-    if ( gpInput->isMouseButtonDown( 0 ) ) {
+    if ( gpInput->isMouseButtonDown( SDL_BUTTON_LEFT ) ) {
         ax += gpInput->getMouseDeltaX() * 0.15f;
         ay += gpInput->getMouseDeltaY() * 0.15f;
     }

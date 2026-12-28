@@ -29,7 +29,9 @@ public:
         Options,
         Quit,
         Photo,
-        Progress
+        Progress,
+        Restart,  // the race list's two entries (setRaceMode)
+        QuitRace
     };
 
 public:
@@ -39,6 +41,8 @@ public:
     inline bool isLoaded() const { return player.isLoaded(); }
     inline bool isOpen() const { return bOpen; }
     inline bool isInOptions() const { return bInOptions; }
+    // The pause key, while the menu is open: closes it from any page.
+    bool wasClosePressed() const;
 
     // Locks an entry (the original does it per game mode: "quit" is disabled
     // in a race, "options" in a cinematic...).
@@ -49,6 +53,10 @@ public:
     // docs/STATE.md session 18, retail-pause-casino.png]. Call before or after
     // load().
     void setCasinoMode( bool bCasino );
+    // During a race or a licence test: the movie's own race list (WhatGameMode 2: resume / restart / quit_race / photo /
+    // options / exit_game; a licence test, IsTest, has stop_test in the place of the two) [DATA: MAIN.vmf setSquareMenu].
+    // Call before open().
+    void setRaceMode( bool bRace, bool bTest );
     // The pause menu's movie (the casino mode pushes its flash globals on it).
     inline FlashPlayer &getPlayer() { return player; }
     void pushProgressData();
@@ -99,9 +107,11 @@ private:
     int32_t clockOverrideHours_ = -1, clockOverrideMinutes_ = 0;
     bool bOpen = false;
     bool bInOptions = false;
+    bool bRightMouseHeld = false;
     bool bClosing = false; // pause_out animation playing
     float closeTimer = 0.0f;
     eResult result = eResult::None;
+    bool bRaceMode = false;
     int32_t selected = 0;        // index into the entry list
     bool bEntriesShown = false;  // squares driven (after pause_in settled)
     bool bOptionsDumped = false; // -logpause: the options page was dumped
@@ -155,6 +165,9 @@ private:
     static constexpr const char *kControlsPcPath =
         "/options/controls_menu/content_menu/pc";
     void tickControlsPage();
+    bool isControlsListActive();
+    void tickControlsMouse( bool bListActive );
+    void endControlsPageTest();
     void fillControlsList();
     bool bControlsPendingFill = false; // bind:open: fill + play the page's 'open'
     int32_t controlsOffset = 0;        // the first row of the 9-line window

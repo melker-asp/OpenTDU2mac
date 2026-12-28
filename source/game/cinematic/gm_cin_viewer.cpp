@@ -176,6 +176,7 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
     }
     IntroCinematic::Setup setup;
     setup.Bank = request.Bank;
+    setup.InteriorBank = request.InteriorBank;
     if ( CmdLine::HasArg( "-loghouses" ) && gpDatabase != nullptr ) {
         XmbValue dbRoot = gpDatabase->getDocument().getRoot();
         for ( uint32_t i = 0; i < dbRoot.getArraySize( "DBHouse" ); i++ ) {
@@ -270,7 +271,8 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
         setup.ExteriorPrefix.clear();
         setup.bWorld = false;
     }
-    bLoaded = cinematic.load( setup );
+    // -cinfail (test): as if the bank could not be loaded.
+    bLoaded = !CmdLine::HasArg( "-cinfail" ) && cinematic.load( setup );
     if ( !bLoaded ) {
         OTDU_LOG_WARN( "CINVIEWER: '%s' could not be loaded\n", request.Bank.c_str() );
         return true;
@@ -295,7 +297,13 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
         request.RivalCarId = atoi( pRival ); // test: -cinrivalcar <_id_car> -cinrivalactor DUEL_CAR
         request.RivalActor = CmdLine::HasArg( "-cinrivalactor" ) ? CmdLine::GetArgValue( "-cinrivalactor" ) : "DUEL_CAR";
     }
-    cinematic.loadCar( request.bPlayerCar ? request.Car : CinematicCar::Desc(), "D_CAR", "CIN_CAR", request.CarActor );
+    CinematicCar::Desc sceneCar = request.bPlayerCar ? request.Car : CinematicCar::Desc();
+    // The bank's own car of that actor (Entity__CinCar id_car: the cup scenes) [DATA].
+    const int32_t cinCarId = cinematic.getCinCarId( request.CarActor );
+    if ( !request.bPlayerCar && cinCarId > 0 && CinematicCar::DescFromDatabase( cinCarId, sceneCar ) ) {
+        OTDU_LOG_INFO( "CINVIEWER: %s = car %d '%s'\n", request.CarActor.c_str(), cinCarId, sceneCar.FileName.c_str() );
+    }
+    cinematic.loadCar( sceneCar, "D_CAR", cinCarId >= 0 ? request.CarActor : "CIN_CAR", request.CarActor );
     if ( request.RivalCarId >= 0 ) {
         CinematicCar::Desc rivalDesc;
         if ( CinematicCar::DescFromDatabase( request.RivalCarId, rivalDesc ) ) {
@@ -376,6 +384,7 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
                                   ? static_cast<float>( CmdLine::GetArgInt( "-cinetime", 0 ) )
                                   : -1.0f ) ) {
         OTDU_LOG_WARN( "CINVIEWER: cinematic '%s' not found in '%s'\n", request.Cinematic.c_str(), request.Bank.c_str() );
+        bLoaded = !request.bFromStory; // nothing would end it: leave as if the bank were missing
     }
     OTDU_LOG_INFO( "CINVIEWER: playing '%s' of '%s'\n", request.Cinematic.c_str(), request.Bank.c_str() );
     return true;
@@ -388,7 +397,14 @@ void GMCinViewer::exit() {
 
 void GMCinViewer::tick( float deltaTime ) {
     if ( !bLoaded ) {
-        pGameInstance->setNextGameMode( eGameMode::GM_Login );
+        if ( !request.bFromStory ) {
+            pGameInstance->setNextGameMode( eGameMode::GM_Login );
+        } else if ( !bEnded ) {
+            // The scene is missing: the game goes on as if it had just ended.
+            bEnded = true;
+            writeHandoff();
+            finish();
+        }
         return;
     }
     // The fee prompt (the car wash): validate pays and the wash goes on, back
@@ -492,25 +508,6 @@ void GMCinViewer::tick( float deltaTime ) {
                            std::atan2( forward.x, forward.z ) * 57.29578f, camera.Fov );
         }
     }
-    auto finish = [this]() {
-        if ( request.StoryStepAfter >= 0 ) {
-            GetPlayerProfile().StoryStep = request.StoryStepAfter;
-            SaveProfile( "cutscene end" );
-        }
-        if ( !request.After.empty() ) {
-            // The next scene of the chain (its own bank / island).
-            CinViewerRequest next = request.After.front();
-            next.After.insert( next.After.end(), request.After.begin() + 1, request.After.end() );
-            OTDU_LOG_INFO( "CINVIEWER: '%s' done -> '%s' of '%s'\n", request.Cinematic.c_str(), next.Cinematic.c_str(),
-                           next.Bank.c_str() );
-            GetCinViewerRequest() = next;
-            pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
-            return;
-        }
-        if ( request.Next != eGameMode::GM_None ) {
-            pGameInstance->setNextGameMode( request.Next );
-        }
-    };
     std::vector<std::string> ended = cinematic.takeEndEvents();
     if ( bInCar && cinematic.getMainCinematic() != nullptr &&
          cinematic.getMainTime() >= cinematic.getMainCinematic()->getDuration() - 0.02f ) {
@@ -554,26 +551,7 @@ void GMCinViewer::tick( float deltaTime ) {
             bEnded = true;
             OTDU_LOG_INFO( "CINVIEWER: end of '%s' after %.1f s\n", name.c_str(), time );
             if ( request.bFromStory ) {
-                // The drive starts where the cinematic left the car.
-                StoryHandoff &handoff = GetStoryHandoff();
-                Matrix4x4f carWorld;
-                handoff = StoryHandoff();
-                // Only the scene that hands over to the drive places the car
-                // (a chain's earlier scenes, or a scene ending in another
-                // mode - the casino - leave the drive alone).
-                const bool bToDrive = request.After.empty() && request.Next == eGameMode::GM_FreeRide;
-                if ( bToDrive && !request.Island.empty() ) {
-                    handoff.Island = request.Island;
-                }
-                if ( bToDrive && cinematic.getCarWorld( carWorld ) ) {
-                    const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
-                    handoff.bSet = true;
-                    handoff.Position = carWorld.getTranslation();
-                    handoff.Yaw = std::atan2( forward.x, forward.z );
-                    handoff.bStory = request.bStory;
-                    handoff.StartQuest = request.StartQuest;
-                }
-                handoff.bWhiteIn = bToDrive;
+                writeHandoff();
                 endFade = 0.0f;
             } else {
                 finish();
@@ -588,6 +566,64 @@ void GMCinViewer::tick( float deltaTime ) {
     }
 }
 
+void GMCinViewer::writeHandoff() {
+    // The drive starts where the cinematic left the car.
+    StoryHandoff &handoff = GetStoryHandoff();
+    handoff = StoryHandoff();
+    // Only the scene that hands over to the drive places the car (a chain's
+    // earlier scenes, or a scene ending in another mode - the casino - leave
+    // the drive alone).
+    const bool bToDrive = request.After.empty() && request.Next == eGameMode::GM_FreeRide;
+    handoff.bWhiteIn = bToDrive;
+    if ( !bToDrive ) {
+        return;
+    }
+    handoff.Island = request.Island;
+    Matrix4x4f carWorld;
+    if ( request.bReturnAt ) {
+        handoff.bSet = true;
+        handoff.Position = request.ReturnPosition;
+        handoff.Yaw = request.ReturnYaw;
+    } else if ( cinematic.getCarWorld( carWorld ) ) {
+        const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
+        handoff.bSet = true;
+        handoff.Position = carWorld.getTranslation();
+        handoff.Yaw = std::atan2( forward.x, forward.z );
+    } else if ( request.bSceneAt ) {
+        // No scene car (the bank is missing): the place the scene was meant for.
+        handoff.bSet = true;
+        handoff.Position = request.SceneAtPosition;
+        handoff.Yaw = request.SceneAtHeading;
+    }
+    if ( !request.ReturnSpot.empty() ) {
+        handoff.bSet = true;
+        handoff.EntranceSpot = request.ReturnSpot;
+    }
+    handoff.bStory = request.bStory;
+    handoff.StartQuest = request.StartQuest;
+    handoff.bCredits = request.bCredits;
+}
+
+void GMCinViewer::finish() {
+    if ( request.StoryStepAfter >= 0 ) {
+        GetPlayerProfile().StoryStep = request.StoryStepAfter;
+        SaveProfile( "cutscene end" );
+    }
+    if ( !request.After.empty() ) {
+        // The next scene of the chain (its own bank / island).
+        CinViewerRequest next = request.After.front();
+        next.After.insert( next.After.end(), request.After.begin() + 1, request.After.end() );
+        OTDU_LOG_INFO( "CINVIEWER: '%s' done -> '%s' of '%s'\n", request.Cinematic.c_str(), next.Cinematic.c_str(),
+                       next.Bank.c_str() );
+        GetCinViewerRequest() = next;
+        pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+        return;
+    }
+    if ( request.Next != eGameMode::GM_None ) {
+        pGameInstance->setNextGameMode( request.Next );
+    }
+}
+
 void GMCinViewer::playNext( const std::string &next ) {
     if ( bInCar && next != request.InCar ) {
         // Out of the in-car part: the girls' loops stop, the shots own the camera.
@@ -598,6 +634,7 @@ void GMCinViewer::playNext( const std::string &next ) {
     request.Cinematic = next;
     if ( !cinematic.playMain( next, true, 0.0f ) ) {
         OTDU_LOG_WARN( "CINVIEWER: cinematic '%s' not found in '%s'\n", next.c_str(), request.Bank.c_str() );
+        bLoaded = !request.bFromStory;
     }
     if ( !request.InCar.empty() && next == request.InCar ) {
         startInCar();

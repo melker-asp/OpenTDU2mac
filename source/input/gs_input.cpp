@@ -472,7 +472,18 @@ void GSInput::beginFrame() {
     textInput.clear();
     bBackspacePressed = false;
     bMouseClicked = false;
+    bMouseReleased = false;
+    bMouseMoved = false;
     bStartReleased = false;
+    // (Not in a scripted run: it must not take the pointer of whoever sits at the machine.)
+    static const bool bScripted = CmdLine::HasArg( "-autoplay" );
+    const bool bCapture = bCaptureRequested && !bScripted;
+    bCaptureRequested = false;
+    if ( bCapture != bMouseCaptured && gpTestDriveInstance != nullptr && gpTestDriveInstance->getWindow() != nullptr ) {
+        SDL_SetWindowRelativeMouseMode( gpTestDriveInstance->getWindow(), bCapture );
+        bMouseCaptured = bCapture;
+        OTDU_LOG_INFO( "Input: the pointer is %s\n", bCapture ? "held by the walk view" : "free" );
+    }
     mouseDeltaX = 0.0f;
     mouseDeltaY = 0.0f;
     mouseWheel = 0.0f;
@@ -511,6 +522,9 @@ void GSInput::processEvent( const SDL_Event &event, bool bUICapturesKeyboard, bo
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        if ( event.button.button == SDL_BUTTON_LEFT ) {
+            bMouseReleased = true;
+        }
         if ( !bUICapturesMouse && event.button.button == SDL_BUTTON_LEFT ) {
             bStartReleased = true;
         }
@@ -528,6 +542,7 @@ void GSInput::processEvent( const SDL_Event &event, bool bUICapturesKeyboard, bo
             // Window points -> backbuffer pixels (Retina displays)
             SDL_Window *pEventWindow = SDL_GetWindowFromID( event.motion.windowID );
             const float density = pEventWindow != nullptr ? SDL_GetWindowPixelDensity( pEventWindow ) : 1.0f;
+            bMouseMoved = true;
             mouseX = event.motion.x * ( density > 0.0f ? density : 1.0f );
             mouseY = event.motion.y * ( density > 0.0f ? density : 1.0f );
             if ( !bUICapturesMouse ) {
@@ -687,13 +702,10 @@ void GSInput::updateGamepad() {
 }
 
 void GSInput::tick( float deltaTime ) {
-    const bool *pKeys = SDL_GetKeyboardState( nullptr );
     for ( size_t i = 0; i < bindings.size(); i++ ) {
         bool bDown = injectedHolds[i];
-        if ( !bUIHasKeyboard && pKeys != nullptr ) {
-            for ( int32_t scancode : bindings[i].Scancodes ) {
-                bDown |= pKeys[scancode];
-            }
+        for ( int32_t scancode : bindings[i].Scancodes ) {
+            bDown |= isKeyDown( scancode );
         }
         currentState[i] = bDown;
         analogState[i] = bDown ? 1.0f : 0.0f;
@@ -802,6 +814,36 @@ void GSInput::drawDebug() {
 
 
 // --- The Driving Controls page: bind capture, rebinding, persistence ----------
+
+std::string GSInput::GetKeyLabel( int32_t scancode ) {
+    const SDL_Scancode code = static_cast<SDL_Scancode>( scancode );
+#if defined( __APPLE__ )
+    if ( code == SDL_SCANCODE_LALT || code == SDL_SCANCODE_RALT ) {
+        return code == SDL_SCANCODE_LALT ? "Left Option" : "Right Option";
+    }
+#endif
+    const char *pName = SDL_GetKeyName( SDL_GetKeyFromScancode( code, SDL_KMOD_NONE, false ) );
+    if ( pName == nullptr || pName[0] == '\0' ) {
+        pName = SDL_GetScancodeName( code );
+    }
+    return pName != nullptr ? pName : "";
+}
+
+std::string GSInput::getActionKeyLabel( const std::string &actionName ) const {
+    for ( const ActionName &entry : kActionNames ) {
+        if ( actionName != entry.pName ) {
+            continue;
+        }
+        const std::vector<int32_t> &scancodes = bindings[static_cast<size_t>( entry.Action )].Scancodes;
+        for ( int32_t scancode : scancodes ) {
+            if ( scancode < SDL_SCANCODE_KP_DIVIDE || scancode > SDL_SCANCODE_KP_PERIOD ) {
+                return GetKeyLabel( scancode );
+            }
+        }
+        return scancodes.empty() ? std::string() : GetKeyLabel( scancodes.front() );
+    }
+    return std::string();
+}
 
 const char *GSInput::ActionNameOf( eInputAction action ) {
     for ( const ActionName &entry : kActionNames ) {

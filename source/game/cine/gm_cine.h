@@ -68,6 +68,7 @@ private:
     eState state = eState::Playing;
     bool bLoaded = false;
     bool bStoryEnded = false;
+    bool bStoryLeft = false; // the story step callback asked for the next mode
     DoorChannel doors[2];
     float doorMaxAngle = 1.0f;
 

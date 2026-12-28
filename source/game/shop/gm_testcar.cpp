@@ -62,7 +62,7 @@ bool GMTestCar::enter( TestDriveGameInstance *pInstance ) {
     // steps 11 / -1, so at step 7 it stays the current (loaned) car [CODE].
     savedLoanCar = profile.LoanCar;
     savedGarageSlot = profile.CurrentGarageSlot;
-    if ( profile.StoryStep != 11 && profile.StoryStep != -1 ) {
+    if ( profile.StoryStep != 11 && profile.StoryStep != 12 && profile.StoryStep != -1 ) { // 12: back on Ibiza before the beach hut
         profile.LoanCar = request.IdCar;
         profile.CurrentGarageSlot = -1;
     }

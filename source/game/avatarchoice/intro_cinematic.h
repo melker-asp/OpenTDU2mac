@@ -298,6 +298,8 @@ public:
     bool loadCar( const CinematicCar::Desc &desc, const std::string &restEntity, const std::string &cinCarEntity,
                   const std::string &carActor = std::string() );
     // A second scene car driven by a named .sce actor (the duels' DUEL_CAR: the rival's car beside PLAYER_CAR).
+    // The bank's Entity__CinCar id_car of that name, -1 when it has none.
+    int32_t getCinCarId( const std::string &entity ) const;
     bool loadRivalCar( const CinematicCar::Desc &desc, const std::string &actor );
     // Showroom cars (SHOP mode: the shop scene slots, FUN_00a4fea0 /
     // FUN_00a4fd50): a car resting at an Entity__PosCam of the scene bank
@@ -822,6 +824,7 @@ private:
     std::string carRestEntity;
     uint64_t carEntityHashcode = 0;
     std::unordered_map<std::string, uint64_t> cinCarHashcodes;
+    std::unordered_map<std::string, int32_t> cinCarIds; // Entity__CinCar id_car
     std::string carActorName;
     Quaternionf needleActorRest;   // ND_RPM entity placement heading (dial 0)
     bool bNeedleActorRest = false;

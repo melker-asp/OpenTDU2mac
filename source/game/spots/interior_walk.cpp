@@ -1,5 +1,6 @@
 #include "shared.h"
 #include "game/skill_levels.h"
+#include "game/flash_mouse.h"
 #include "interior_walk.h"
 
 #include "audio/frontend_music.h"
@@ -2131,8 +2132,8 @@ void InteriorWalk::routeHomeInput() {
     if ( gpInput->wasPressed( eInputAction::IA_MenuRight ) ) {
         ui.sendKey( 2 );
     }
-    if ( ( bStickUi || bAvatarUi || bTuneUi ) && gpInput->wasMouseClicked() ) {
-        ui.sendMouseRelease( gpInput->getMouseX(), gpInput->getMouseY() );
+    if ( bStickUi || bAvatarUi || bTuneUi ) {
+        SendMouse( ui );
     }
     if ( bStickUi ) {
         // The shoulder buttons / X / Y / the history button of the sticker

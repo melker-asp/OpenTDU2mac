@@ -84,6 +84,7 @@ public:
     // The bank is available (a new highest level was reached and not banked
     // yet: the movie's [A] BANK prompt; retail +0x264).
     inline bool isBanking() const { return bBankAvailable; }
+    inline bool isHit() const { return hitTimer > 0.0f; } // +0x248
     // The player asked to bank (A): pays when the movie confirms with
     // frgp:bank, or after a short wait if the movie does not.
     void requestBank();
