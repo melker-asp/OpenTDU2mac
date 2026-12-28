@@ -911,7 +911,10 @@ void TestDriveGameInstance::mainLoop() {
 //           e.g. hold=W, hold=Left Shift) or mouse_left / mouse_right /
 //           mouse_middle (mouse button held), wheel=<notches> (mouse wheel),
 //           device=keyboard|pad|ps|xbox (the last-used device and pad
-//           family: the button prompts)
+//           family: the button prompts), window=<w>x<h> | fullscreen |
+//           windowed | minimize | restore (what the player does to the window),
+//           click=<x>,<y> (a left click at a point of the window, through SDL's
+//           event queue like a real one)
 void TestDriveGameInstance::parseAutoplay( const char *pScript ) {
     std::string script( pScript );
     size_t start = 0;
@@ -1028,6 +1031,41 @@ void TestDriveGameInstance::runAutoplay() {
         if ( command.Command == "wheel" ) {
             pInput->injectMouseWheel(
                 static_cast<float>( atof( command.Argument.c_str() ) ) );
+            continue;
+        }
+        if ( command.Command == "window" ) {
+            int32_t width = 0, height = 0;
+            if ( command.Argument == "fullscreen" || command.Argument == "windowed" ) {
+                SDL_SetWindowFullscreen( pWindow, command.Argument == "fullscreen" );
+            } else if ( command.Argument == "minimize" ) {
+                SDL_MinimizeWindow( pWindow );
+            } else if ( command.Argument == "restore" ) {
+                SDL_RestoreWindow( pWindow );
+            } else if ( sscanf( command.Argument.c_str(), "%dx%d", &width, &height ) == 2 ) {
+                SDL_SetWindowSize( pWindow, width, height );
+            }
+            continue;
+        }
+        if ( command.Command == "click" ) {
+            float x = 0.0f, y = 0.0f;
+            sscanf( command.Argument.c_str(), "%f,%f", &x, &y );
+            SDL_Event event = {};
+            event.type = SDL_EVENT_MOUSE_MOTION;
+            event.motion.windowID = SDL_GetWindowID( pWindow );
+            event.motion.x = x;
+            event.motion.y = y;
+            SDL_PushEvent( &event );
+            for ( const bool bDown : { true, false } ) {
+                event = {};
+                event.type = bDown ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                event.button.windowID = SDL_GetWindowID( pWindow );
+                event.button.button = SDL_BUTTON_LEFT;
+                event.button.down = bDown;
+                event.button.clicks = 1;
+                event.button.x = x;
+                event.button.y = y;
+                SDL_PushEvent( &event );
+            }
             continue;
         }
         if ( command.Command == "shot" ) {
