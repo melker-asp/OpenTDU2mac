@@ -1811,6 +1811,14 @@ VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram
     VkPipelineMultisampleStateCreateInfo multisample = {};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    // -coldpipelines <n> (test aid): macOS keeps compiled Metal pipelines for every program and there is no switch to
+    // turn that off. The bits above the first are unused with one sample, but they change the generated Metal code, so
+    // each new n measures a first start on this Mac.
+    static const uint32_t coldPipelines = static_cast<uint32_t>( CmdLine::GetArgInt( "-coldpipelines", 0 ) );
+    const VkSampleMask sampleMask = 1u | coldPipelines << 1;
+    if ( coldPipelines != 0 ) {
+        multisample.pSampleMask = &sampleMask;
+    }
 
     VkPipelineDepthStencilStateCreateInfo depthStencil = {};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
