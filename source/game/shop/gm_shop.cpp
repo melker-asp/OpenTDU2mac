@@ -15,6 +15,7 @@
 #include "game/licenses.h"
 #include "game/player_profile.h"
 #include "input/gs_input.h"
+#include "physics/havok_collision.h"
 #include "render/gs_render.h"
 #include "system/cmd_line.h"
 #include "tdu_instance.h"
@@ -657,8 +658,16 @@ void GMShop::startWalk() {
                 } else {
                     nose = Vector3f( 0.0f, 0.0f, 1.0f );
                 }
-                const float viewYaw = std::atan2( nose.x, nose.z ) + 35.0f * kDegToRad;
-                eye = target + Vector3f( std::sin( viewYaw ) * 6.5f, 0.9f, std::cos( viewYaw ) * 6.5f );
+                // The first spot around the car that sees it: at the story's used car dealer the 35 degree one is
+                // inside a wall, and the reticle never reached the car.
+                for ( const float offset : { 35.0f, -35.0f, 70.0f, -70.0f, 110.0f, -110.0f, 145.0f, -145.0f } ) {
+                    const float viewYaw = std::atan2( nose.x, nose.z ) + offset * kDegToRad;
+                    eye = target + Vector3f( std::sin( viewYaw ) * 6.5f, 0.9f, std::cos( viewYaw ) * 6.5f );
+                    float hit = 0.0f;
+                    if ( !RaycastHavokCollision( scene.getCollision(), eye, ( target - eye ).normalized(), 3.5f, hit ) ) {
+                        break;
+                    }
+                }
                 walk.placeLooking( scene, eye, target );
                 OTDU_LOG_INFO( "SHOP: -shopaim %d: looking at %s three-quarter front (eye %.2f %.2f %.2f)\n", index,
                                car.Name.c_str(), eye.x, eye.y, eye.z );
