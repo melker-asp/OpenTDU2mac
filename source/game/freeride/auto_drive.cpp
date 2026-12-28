@@ -134,7 +134,11 @@ bool AutoDrive::tick( MapScreen &map, const Matrix4x4f &carWorld, float speedKmh
     numResets++;
     // A little further along each time, or a bad spot would hold the car for ever.
     laneOffset = Min( laneOffset + 1.5f, 8.0f ); // a wide centre strip: keep further to the right
-    const float restart = along + 12.0f;
+    // Stuck again at the same place (the middle of a roundabout has a wall all round): skip further ahead every time.
+    const float dx = position.x - lastStuck.x, dz = position.z - lastStuck.z;
+    numStuckHere = dx * dx + dz * dz < 25.0f * 25.0f ? numStuckHere + 1 : 0;
+    lastStuck = position;
+    const float restart = along + 12.0f + 15.0f * static_cast<float>( numStuckHere );
     outPosition = Lane( points, restart, laneOffset );
     outPosition.y = position.y;
     const Vector3f next = Lane( points, restart + 8.0f, laneOffset );

@@ -32,4 +32,6 @@ private:
     float driveTime = 0.0f;
     uint32_t numArrivals = 0;
     uint32_t numResets = 0;
+    Vector3f lastStuck;
+    uint32_t numStuckHere = 0; // resets in a row at that place
 };
