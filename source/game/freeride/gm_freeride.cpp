@@ -6871,6 +6871,10 @@ void GMFreeRide::streamWorld( const Vector3f &position ) {
             pRenderer->clearShadowCasterCache();
         }
     }
+    static const bool bKeepCollision = CmdLine::HasArg( "-keepcollision" ); // the A/B: every visited sector stays
+    if ( !bKeepCollision ) {
+        collision.unloadFar( position, radius + 1 );
+    }
     const uint64_t start = SDL_GetPerformanceCounter();
     view.getWorld().loadAround( position, radius );
     const uint64_t worldEnd = SDL_GetPerformanceCounter();

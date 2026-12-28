@@ -348,6 +348,7 @@ private:
     // narrow-aspect law applied): the RT AO frustum builds its rays from it.
     float effectiveFov = 60.0f * kDegToRad;
     bool bReady = false;
+    uint32_t numSceneFrames = 0; // since initialize()
 
 private:
     void setupScene( EdenSceneParams &params );

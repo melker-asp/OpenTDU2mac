@@ -4,6 +4,7 @@
 #include "filesystem/bank.h"
 #include "filesystem/gs_file.h"
 #include "physics/havok_collision.h"
+#include "system/cmd_line.h"
 #include "world/pmi.h"
 
 #include <cfloat>
@@ -50,13 +51,18 @@ Vector3f ClosestPointOnTriangle( const Vector3f &p, const Vector3f &a, const Vec
 
 VehicleWorldCollision::VehicleWorldCollision() { setIsland( "ibiza" ); }
 
-VehicleWorldCollision::~VehicleWorldCollision() {}
+VehicleWorldCollision::~VehicleWorldCollision() {
+    if ( pendingChunk.valid() ) {
+        pendingChunk.wait(); // the worker reads the library
+    }
+}
 
 bool VehicleWorldCollision::loadLibrary( const Bank &commonBank ) {
     const BankEntry *pEntry = commonBank.findEntry( "Library.dhk" );
     if ( pEntry == nullptr || pEntry->Size < 0x40 ) {
         return false;
     }
+    finishPendingChunk(); // built with the library as it was
     library = std::make_unique<HavokCollision>();
     if ( !LoadHavokCollision( pEntry->pData, pEntry->Size, *library, false ) ) {
         library.reset();
@@ -122,8 +128,8 @@ bool VehicleWorldCollision::loadLibrary( const Bank &commonBank ) {
     return true;
 }
 
-void VehicleWorldCollision::addLibraryInstances( const Bank &sectorBank, const std::string &name,
-                                                 const Vector3f &sectorOrigin ) {
+void VehicleWorldCollision::addLibraryInstances( Chunk &chunk, const Bank &sectorBank, const std::string &name,
+                                                 const Vector3f &sectorOrigin ) const {
     if ( !library ) {
         return;
     }
@@ -199,7 +205,7 @@ void VehicleWorldCollision::addLibraryInstances( const Bank &sectorBank, const s
             if ( !instance.Bones.empty() ) {
                 world = instance.World * instance.Bones.front();
             }
-            addCollision( subset, world, false );
+            AddCollision( chunk, subset, world, false );
             added++;
             // The .pmi records carry a per-axis scale (w[3..5]): the triangles
             // and capsule ends are transformed with it, so a scaled library
@@ -222,21 +228,77 @@ void VehicleWorldCollision::addLibraryInstances( const Bank &sectorBank, const s
 }
 
 void VehicleWorldCollision::setIsland( const char *pIsland ) {
+    finishPendingChunk(); // it reads the folder name
     islandFolder = std::string( "islands/" ) + pIsland + "/level/";
 }
 
 void VehicleWorldCollision::clear() {
-    triangles.clear();
-    boxes.clear();
-    capsules.clear();
-    triangleCells.clear();
-    boxCells.clear();
-    capsuleCells.clear();
+    finishPendingChunk();
+    chunks.clear();
     loadedSectors.clear();
+    revision++;
 }
 
-void VehicleWorldCollision::addCells( std::unordered_map<uint64_t, std::vector<uint32_t>> &cells,
-                                      const Vector3f &boundsMin, const Vector3f &boundsMax, uint32_t index ) {
+size_t VehicleWorldCollision::getNumTriangles() const {
+    size_t count = 0;
+    for ( const auto &pChunk : chunks ) {
+        count += pChunk->Triangles.size();
+    }
+    return count;
+}
+
+void VehicleWorldCollision::attachChunk( std::unique_ptr<Chunk> pChunk ) {
+    if ( pChunk ) {
+        chunks.push_back( std::move( pChunk ) );
+        revision++;
+    }
+}
+
+void VehicleWorldCollision::finishPendingChunk() {
+    if ( pendingChunk.valid() ) {
+        attachChunk( pendingChunk.get() );
+    }
+}
+
+VehicleWorldCollision::Chunk &VehicleWorldCollision::getManualChunk() {
+    revision++;
+    for ( const auto &pChunk : chunks ) {
+        if ( pChunk->Sector == kManualChunk ) {
+            return *pChunk;
+        }
+    }
+    chunks.push_back( std::make_unique<Chunk>() );
+    return *chunks.back();
+}
+
+uint32_t VehicleWorldCollision::unloadFar( const Vector3f &position, int32_t sectorRadius ) {
+    const int32_t row = static_cast<int32_t>( std::floor( position.z / kSectorSize ) );
+    const float offset = ( row & 1 ) ? kSectorSize * 0.5f : 0.0f;
+    const int32_t column = static_cast<int32_t>( std::floor( ( position.x - offset ) / kSectorSize ) );
+    auto isFar = [&]( uint32_t key ) {
+        return std::abs( static_cast<int32_t>( key / 1024 ) - row ) > sectorRadius ||
+               std::abs( static_cast<int32_t>( key % 1024 ) - column ) > sectorRadius;
+    };
+    // The sector on the worker keeps its key: it is attached later and dropped by the next call.
+    const uint32_t busySector = pendingChunk.valid() ? pendingSector : kManualChunk;
+    for ( auto it = loadedSectors.begin(); it != loadedSectors.end(); ) {
+        it = isFar( *it ) && *it != busySector ? loadedSectors.erase( it ) : std::next( it );
+    }
+    const size_t before = chunks.size();
+    chunks.erase( std::remove_if( chunks.begin(), chunks.end(),
+                                  [&]( const std::unique_ptr<Chunk> &pChunk ) {
+                                      return pChunk->Sector != kManualChunk && isFar( pChunk->Sector );
+                                  } ),
+                  chunks.end() );
+    const uint32_t numUnloaded = static_cast<uint32_t>( before - chunks.size() );
+    if ( numUnloaded != 0 ) {
+        revision++;
+    }
+    return numUnloaded;
+}
+
+void VehicleWorldCollision::AddCells( Chunk &chunk, CellMap &cells, const Vector3f &boundsMin, const Vector3f &boundsMax,
+                                      uint32_t index ) {
     const int32_t x0 = static_cast<int32_t>( std::floor( boundsMin.x / kCellSize ) );
     const int32_t x1 = static_cast<int32_t>( std::floor( boundsMax.x / kCellSize ) );
     const int32_t z0 = static_cast<int32_t>( std::floor( boundsMin.z / kCellSize ) );
@@ -246,6 +308,10 @@ void VehicleWorldCollision::addCells( std::unordered_map<uint64_t, std::vector<u
     if ( ( x1 - x0 ) > 256 || ( z1 - z0 ) > 256 ) {
         return;
     }
+    chunk.CellX0 = Min( chunk.CellX0, x0 );
+    chunk.CellX1 = Max( chunk.CellX1, x1 );
+    chunk.CellZ0 = Min( chunk.CellZ0, z0 );
+    chunk.CellZ1 = Max( chunk.CellZ1, z1 );
     for ( int32_t z = z0; z <= z1; z++ ) {
         for ( int32_t x = x0; x <= x1; x++ ) {
             cells[CellKey( x, z )].push_back( index );
@@ -265,13 +331,21 @@ void VehicleWorldCollision::streamAround( const Vector3f &position, int32_t sect
             }
             const uint32_t key = static_cast<uint32_t>( r * 1024 + c );
             if ( loadedSectors.insert( key ).second ) {
-                loadSector( r, c );
+                attachChunk( buildSector( r, c ) );
+            } else if ( pendingChunk.valid() && pendingSector == key ) {
+                finishPendingChunk(); // wanted now
             }
         }
     }
 }
 
 bool VehicleWorldCollision::preloadOne( const Vector3f &position, const Vector3f &ahead, int32_t sectorRadius ) {
+    if ( pendingChunk.valid() ) {
+        if ( pendingChunk.wait_for( std::chrono::seconds( 0 ) ) != std::future_status::ready ) {
+            return true; // still building: the square is not complete
+        }
+        finishPendingChunk();
+    }
     const int32_t row = static_cast<int32_t>( std::floor( position.z / kSectorSize ) );
     const float offset = ( row & 1 ) ? kSectorSize * 0.5f : 0.0f;
     const int32_t column = static_cast<int32_t>( std::floor( ( position.x - offset ) / kSectorSize ) );
@@ -297,11 +371,18 @@ bool VehicleWorldCollision::preloadOne( const Vector3f &position, const Vector3f
         return false;
     }
     loadedSectors.insert( static_cast<uint32_t>( bestRow * 1024 + bestColumn ) );
-    loadSector( bestRow, bestColumn );
+    static const bool bNoWorker = CmdLine::HasArg( "-nocollisionworker" );
+    if ( bNoWorker ) {
+        attachChunk( buildSector( bestRow, bestColumn ) );
+    } else {
+        pendingSector = static_cast<uint32_t>( bestRow * 1024 + bestColumn );
+        pendingChunk =
+            std::async( std::launch::async, [this, bestRow, bestColumn]() { return buildSector( bestRow, bestColumn ); } );
+    }
     return true;
 }
 
-void VehicleWorldCollision::loadSector( int32_t row, int32_t column ) {
+std::unique_ptr<VehicleWorldCollision::Chunk> VehicleWorldCollision::buildSector( int32_t row, int32_t column ) const {
     const int32_t areaX = column / kSectorsPerArea, areaY = row / kSectorsPerArea;
     const int32_t sectorX = column % kSectorsPerArea, sectorY = row % kSectorsPerArea;
     char name[64];
@@ -310,17 +391,16 @@ void VehicleWorldCollision::loadSector( int32_t row, int32_t column ) {
     snprintf( path, sizeof( path ), "%s%sarea-%d/area-%d-%d/%s.bnk", gpFile->getBankFolder().c_str(),
               islandFolder.c_str(), areaX, areaX, areaY, name );
     if ( !gpFile->fileExists( path ) ) {
-        return;
+        return nullptr;
     }
     Bank bank;
     if ( !bank.load( path ) ) {
-        return;
+        return nullptr;
     }
+    auto pChunk = std::make_unique<Chunk>();
+    pChunk->Sector = static_cast<uint32_t>( row * 1024 + column );
     // Area-local Havok frame -> world.
     const Vector3f areaOrigin( areaX * kSectorsPerArea * kSectorSize, 0.0f, areaY * kSectorsPerArea * kSectorSize );
-    const size_t firstTriangle = triangles.size();
-    const size_t firstBox = boxes.size();
-    const size_t firstCapsule = capsules.size();
     for ( const BankEntry *pEntry : bank.findEntriesByExtension( "shk" ) ) {
         const bool bRoad = pEntry->Name.size() > 2 && ( pEntry->Name.compare( pEntry->Name.size() - 2, 2, "-R" ) == 0 ||
                                                         pEntry->Name.compare( pEntry->Name.size() - 2, 2, "-r" ) == 0 );
@@ -329,17 +409,22 @@ void VehicleWorldCollision::loadSector( int32_t row, int32_t column ) {
             OTDU_LOG_WARN( "VehicleWorldCollision: '%s' not readable\n", pEntry->Filename.c_str() );
             continue;
         }
-        addCollision( collision, Matrix4x4f::Translation( areaOrigin ), bRoad );
+        AddCollision( *pChunk, collision, Matrix4x4f::Translation( areaOrigin ), bRoad );
     }
     // Sector origin (EdenWorld::getSectorOrigin: odd rows shifted).
     const Vector3f sectorOrigin( ( areaX * kSectorsPerArea + sectorX ) * kSectorSize + ( ( sectorY & 1 ) ? kSectorSize * 0.5f : 0.0f ),
                                  0.0f, ( areaY * kSectorsPerArea + sectorY ) * kSectorSize );
-    addLibraryInstances( bank, name, sectorOrigin );
+    addLibraryInstances( *pChunk, bank, name, sectorOrigin );
     OTDU_LOG_INFO( "VehicleWorldCollision: %s: %zu triangles, %zu boxes, %zu capsules\n", name,
-                   triangles.size() - firstTriangle, boxes.size() - firstBox, capsules.size() - firstCapsule );
+                   pChunk->Triangles.size(), pChunk->Boxes.size(), pChunk->Capsules.size() );
+    return pChunk;
 }
 
 void VehicleWorldCollision::addCollision( const HavokCollision &collision, const Matrix4x4f &toWorld, bool bRoad ) {
+    AddCollision( getManualChunk(), collision, toWorld, bRoad );
+}
+
+void VehicleWorldCollision::AddCollision( Chunk &chunk, const HavokCollision &collision, const Matrix4x4f &toWorld, bool bRoad ) {
     // The transform may carry a per-axis scale: the .pmi instance records do
     // (~90 % of the island's placed library models are scaled, up to 2x [DATA,
     // logged per sector]). The triangles and the capsule ends are transformed
@@ -371,13 +456,13 @@ void VehicleWorldCollision::addCollision( const HavokCollision &collision, const
             triangle.Surface =
                 t < collision.TriSurface.size() ? collision.TriSurface[t] : 0xff; // 0xff = classify from the mesh
             triangle.bRoad = bRoad;
-            const uint32_t index = static_cast<uint32_t>( triangles.size() );
-            triangles.push_back( triangle );
+            const uint32_t index = static_cast<uint32_t>( chunk.Triangles.size() );
+            chunk.Triangles.push_back( triangle );
             const Vector3f boundsMin( Min( triangle.A.x, Min( triangle.B.x, triangle.C.x ) ), 0.0f,
                                       Min( triangle.A.z, Min( triangle.B.z, triangle.C.z ) ) );
             const Vector3f boundsMax( Max( triangle.A.x, Max( triangle.B.x, triangle.C.x ) ), 0.0f,
                                       Max( triangle.A.z, Max( triangle.B.z, triangle.C.z ) ) );
-            addCells( triangleCells, boundsMin, boundsMax, index );
+            AddCells( chunk, chunk.TriangleCells, boundsMin, boundsMax, index );
         }
     }
     for ( const HavokCollision::Box &source : collision.Boxes ) {
@@ -400,29 +485,30 @@ void VehicleWorldCollision::addCollision( const HavokCollision &collision, const
                                     ( source.HalfExtents.y + source.ConvexRadius ) * axisScale.y,
                                     ( source.HalfExtents.z + source.ConvexRadius ) * axisScale.z );
         box.Friction = source.BodyIndex < collision.Bodies.size() ? collision.Bodies[source.BodyIndex].Friction : 0.7f;
-        const uint32_t index = static_cast<uint32_t>( boxes.size() );
-        boxes.push_back( box );
+        const uint32_t index = static_cast<uint32_t>( chunk.Boxes.size() );
+        chunk.Boxes.push_back( box );
         const float radius = box.HalfExtents.length();
         const Vector3f center = box.Transform.getTranslation();
-        addCells( boxCells, center - Vector3f( radius, 0, radius ), center + Vector3f( radius, 0, radius ), index );
+        AddCells( chunk, chunk.BoxCells, center - Vector3f( radius, 0, radius ), center + Vector3f( radius, 0, radius ), index );
     }
     for ( const HavokCollision::Capsule &source : collision.Capsules ) {
         Capsule capsule;
         capsule.A = toWorld.transformPoint( source.A );
         capsule.B = toWorld.transformPoint( source.B );
         capsule.Radius = source.Radius * capsuleScale;
-        const uint32_t index = static_cast<uint32_t>( capsules.size() );
-        capsules.push_back( capsule );
+        const uint32_t index = static_cast<uint32_t>( chunk.Capsules.size() );
+        chunk.Capsules.push_back( capsule );
         const Vector3f boundsMin( Min( capsule.A.x, capsule.B.x ) - capsule.Radius, 0.0f,
                                   Min( capsule.A.z, capsule.B.z ) - capsule.Radius );
         const Vector3f boundsMax( Max( capsule.A.x, capsule.B.x ) + capsule.Radius, 0.0f,
                                   Max( capsule.A.z, capsule.B.z ) + capsule.Radius );
-        addCells( capsuleCells, boundsMin, boundsMax, index );
+        AddCells( chunk, chunk.CapsuleCells, boundsMin, boundsMax, index );
     }
 }
 
 void VehicleWorldCollision::addStaticTriangles( const std::vector<Vector3f> &vertices,
                                                 const std::vector<uint32_t> &indices, float friction, uint8_t surface ) {
+    Chunk &chunk = getManualChunk();
     for ( size_t i = 0; i + 2 < indices.size(); i += 3 ) {
         Triangle triangle;
         triangle.A = vertices[indices[i]];
@@ -439,9 +525,9 @@ void VehicleWorldCollision::addStaticTriangles( const std::vector<Vector3f> &ver
         triangle.Material = 0;
         triangle.Surface = surface;
         triangle.bRoad = false;
-        const uint32_t index = static_cast<uint32_t>( triangles.size() );
-        triangles.push_back( triangle );
-        addCells( triangleCells,
+        const uint32_t index = static_cast<uint32_t>( chunk.Triangles.size() );
+        chunk.Triangles.push_back( triangle );
+        AddCells( chunk, chunk.TriangleCells,
                   Vector3f( Min( triangle.A.x, Min( triangle.B.x, triangle.C.x ) ), 0.0f,
                             Min( triangle.A.z, Min( triangle.B.z, triangle.C.z ) ) ),
                   Vector3f( Max( triangle.A.x, Max( triangle.B.x, triangle.C.x ) ), 0.0f,
@@ -480,54 +566,60 @@ bool VehicleWorldCollision::raycast( const Vector3f &origin, const Vector3f &dir
     const int32_t z0 = static_cast<int32_t>( std::floor( Min( origin.z, end.z ) / kCellSize ) );
     const int32_t z1 = static_cast<int32_t>( std::floor( Max( origin.z, end.z ) / kCellSize ) );
     if ( ( x1 - x0 ) <= 64 && ( z1 - z0 ) <= 64 ) {
-        for ( int32_t z = z0; z <= z1; z++ ) {
-            for ( int32_t x = x0; x <= x1; x++ ) {
-                auto it = triangleCells.find( CellKey( x, z ) );
-                if ( it == triangleCells.end() ) {
-                    continue;
-                }
-                for ( uint32_t index : it->second ) {
-                    if ( CaveWalls() && InCaveBox( TriangleCentre( triangles[index] ) ) ) {
+        for ( const auto &pChunk : chunks ) {
+            const Chunk &chunk = *pChunk;
+            if ( !chunk.touches( x0, x1, z0, z1 ) ) {
+                continue;
+            }
+            for ( int32_t z = z0; z <= z1; z++ ) {
+                for ( int32_t x = x0; x <= x1; x++ ) {
+                    auto it = chunk.TriangleCells.find( CellKey( x, z ) );
+                    if ( it == chunk.TriangleCells.end() ) {
                         continue;
                     }
-                    // Moller-Trumbore, two-sided.
-                    const Triangle &triangle = triangles[index];
-                    const Vector3f e1 = triangle.B - triangle.A, e2 = triangle.C - triangle.A;
-                    const Vector3f p = dir.cross( e2 );
-                    const float det = e1.dot( p );
-                    if ( std::abs( det ) < 1e-9f ) {
-                        continue;
-                    }
-                    const float inverse = 1.0f / det;
-                    const Vector3f s = origin - triangle.A;
-                    const float u = s.dot( p ) * inverse;
-                    if ( u < 0.0f || u > 1.0f ) {
-                        continue;
-                    }
-                    const Vector3f q = s.cross( e1 );
-                    const float v = dir.dot( q ) * inverse;
-                    if ( v < 0.0f || u + v > 1.0f ) {
-                        continue;
-                    }
-                    const float t = e2.dot( q ) * inverse;
-                    if ( t >= 0.0f && t < best ) {
-                        best = t;
-                        bHit = true;
-                        bTriangleHit = true;
-                        outHit.Distance = t;
-                        outHit.Normal = triangle.Normal;
-                        outHit.Friction = triangle.Friction;
-                        outHit.Material = triangle.Material;
-                        if ( triangle.Surface != 0xff ) {
-                            // The authored override (the test area's surfaces).
-                            outHit.Surface = triangle.Surface == 1 ? Hit::eSurface::Dirt
-                            : triangle.Surface == 2 ? Hit::eSurface::Terrain
-                            : Hit::eSurface::Road; // the TYRE indices (0/1/2), not eSurface values
-                            static constexpr float kSurfaceFriction[ 3 ] = { 1.0f, 0.6f, 0.4f };
-                            outHit.Friction = triangle.Surface < 3 ? kSurfaceFriction[ triangle.Surface ]
-                                                                   : triangle.Friction;
-                        } else {
-                            outHit.Surface = triangle.bRoad ? Hit::eSurface::Road : Hit::eSurface::Static;
+                    for ( uint32_t index : it->second ) {
+                        if ( CaveWalls() && InCaveBox( TriangleCentre( chunk.Triangles[index] ) ) ) {
+                            continue;
+                        }
+                        // Moller-Trumbore, two-sided.
+                        const Triangle &triangle = chunk.Triangles[index];
+                        const Vector3f e1 = triangle.B - triangle.A, e2 = triangle.C - triangle.A;
+                        const Vector3f p = dir.cross( e2 );
+                        const float det = e1.dot( p );
+                        if ( std::abs( det ) < 1e-9f ) {
+                            continue;
+                        }
+                        const float inverse = 1.0f / det;
+                        const Vector3f s = origin - triangle.A;
+                        const float u = s.dot( p ) * inverse;
+                        if ( u < 0.0f || u > 1.0f ) {
+                            continue;
+                        }
+                        const Vector3f q = s.cross( e1 );
+                        const float v = dir.dot( q ) * inverse;
+                        if ( v < 0.0f || u + v > 1.0f ) {
+                            continue;
+                        }
+                        const float t = e2.dot( q ) * inverse;
+                        if ( t >= 0.0f && t < best ) {
+                            best = t;
+                            bHit = true;
+                            bTriangleHit = true;
+                            outHit.Distance = t;
+                            outHit.Normal = triangle.Normal;
+                            outHit.Friction = triangle.Friction;
+                            outHit.Material = triangle.Material;
+                            if ( triangle.Surface != 0xff ) {
+                                // The authored override (the test area's surfaces).
+                                outHit.Surface = triangle.Surface == 1 ? Hit::eSurface::Dirt
+                                : triangle.Surface == 2 ? Hit::eSurface::Terrain
+                                : Hit::eSurface::Road; // the TYRE indices (0/1/2), not eSurface values
+                                static constexpr float kSurfaceFriction[ 3 ] = { 1.0f, 0.6f, 0.4f };
+                                outHit.Friction = triangle.Surface < 3 ? kSurfaceFriction[ triangle.Surface ]
+                                                                       : triangle.Friction;
+                            } else {
+                                outHit.Surface = triangle.bRoad ? Hit::eSurface::Road : Hit::eSurface::Static;
+                            }
                         }
                     }
                 }
@@ -618,149 +710,155 @@ bool VehicleWorldCollision::sphereContact( const Vector3f &center, float radius,
             consider( Vector3f( center.x, height, center.z ), Vector3f( 0.0f, 1.0f, 0.0f ), center.y - height );
         }
     }
-    std::unordered_set<uint32_t> seen;
-    for ( int32_t z = z0; z <= z1; z++ ) {
-        for ( int32_t x = x0; x <= x1; x++ ) {
-            auto it = triangleCells.find( CellKey( x, z ) );
-            if ( it != triangleCells.end() ) {
-                for ( uint32_t index : it->second ) {
-                    if ( CaveWalls() && InCaveBox( TriangleCentre( triangles[index] ) ) ) {
-                        continue;
+    for ( const auto &pChunk : chunks ) {
+        const Chunk &chunk = *pChunk;
+        if ( !chunk.touches( x0, x1, z0, z1 ) ) {
+            continue;
+        }
+        std::unordered_set<uint32_t> seen;
+        for ( int32_t z = z0; z <= z1; z++ ) {
+            for ( int32_t x = x0; x <= x1; x++ ) {
+                auto it = chunk.TriangleCells.find( CellKey( x, z ) );
+                if ( it != chunk.TriangleCells.end() ) {
+                    for ( uint32_t index : it->second ) {
+                        if ( CaveWalls() && InCaveBox( TriangleCentre( chunk.Triangles[index] ) ) ) {
+                            continue;
+                        }
+                        if ( !seen.insert( index ).second ) {
+                            continue;
+                        }
+                        const Triangle &triangle = chunk.Triangles[index];
+                        const Vector3f closest = ClosestPointOnTriangle( center, triangle.A, triangle.B, triangle.C );
+                        const Vector3f offset = center - closest;
+                        const float distance = offset.length();
+                        if ( distance < radius ) {
+                            // Which side of the surface the sphere is on, and which
+                            // side it came from. The triangle normal is the up
+                            // facing one and the closest point lies in the
+                            // triangle's plane, so offset.N is the signed plane
+                            // distance. A sphere that crossed the plane in one
+                            // tick is pushed back out through the face it
+                            // *entered*: for a bridge deck the face the sphere is
+                            // nearest to is the far one, and pushing it out that
+                            // way drove the car down through the deck and off the
+                            // bridge (docs/re/havok_collision_spec.md 5).
+                            const float side = offset.dot( triangle.Normal );
+                            const bool bAbove = side >= 0.0f;
+                            const bool bWasAbove =
+                                pPrevious == nullptr ? bAbove : ( *pPrevious - triangle.A ).dot( triangle.Normal ) >= 0.0f;
+                            if ( bAbove == bWasAbove ) {
+                                consider( closest, bAbove ? triangle.Normal : -triangle.Normal, distance );
+                            } else {
+                                consider( closest, bWasAbove ? triangle.Normal : -triangle.Normal, -distance );
+                            }
+                        }
                     }
-                    if ( !seen.insert( index ).second ) {
-                        continue;
-                    }
-                    const Triangle &triangle = triangles[index];
-                    const Vector3f closest = ClosestPointOnTriangle( center, triangle.A, triangle.B, triangle.C );
-                    const Vector3f offset = center - closest;
-                    const float distance = offset.length();
-                    if ( distance < radius ) {
-                        // Which side of the surface the sphere is on, and which
-                        // side it came from. The triangle normal is the up
-                        // facing one and the closest point lies in the
-                        // triangle's plane, so offset.N is the signed plane
-                        // distance. A sphere that crossed the plane in one
-                        // tick is pushed back out through the face it
-                        // *entered*: for a bridge deck the face the sphere is
-                        // nearest to is the far one, and pushing it out that
-                        // way drove the car down through the deck and off the
-                        // bridge (docs/re/havok_collision_spec.md 5).
-                        const float side = offset.dot( triangle.Normal );
-                        const bool bAbove = side >= 0.0f;
-                        const bool bWasAbove =
-                            pPrevious == nullptr ? bAbove : ( *pPrevious - triangle.A ).dot( triangle.Normal ) >= 0.0f;
-                        if ( bAbove == bWasAbove ) {
-                            consider( closest, bAbove ? triangle.Normal : -triangle.Normal, distance );
+                }
+                auto itBox = chunk.BoxCells.find( CellKey( x, z ) );
+                if ( itBox != chunk.BoxCells.end() ) {
+                    for ( uint32_t index : itBox->second ) {
+                        if ( !seen.insert( 0x80000000u | index ).second ) {
+                            continue;
+                        }
+                        const Box &box = chunk.Boxes[index];
+                        const Vector3f local = box.Inverse.transformPoint( center );
+                        const Vector3f clamped( Clamp( local.x, -box.HalfExtents.x, box.HalfExtents.x ),
+                                                Clamp( local.y, -box.HalfExtents.y, box.HalfExtents.y ),
+                                                Clamp( local.z, -box.HalfExtents.z, box.HalfExtents.z ) );
+                        const Vector3f delta = local - clamped;
+                        const float distance = delta.length();
+                        if ( distance >= radius ) {
+                            continue;
+                        }
+                        if ( distance > 1e-5f ) {
+                            // A sphere that passed right through a thin box in one
+                            // tick (a bridge railing, a deck slab) is nearest to the
+                            // far face, but it entered through the near one: push it
+                            // back out that way, or it leaves through the far side
+                            // and the car is through the railing.
+                            Vector3f surface = clamped;
+                            Vector3f normal( 0.0f, 1.0f, 0.0f );
+                            float signedDistance = distance;
+                            if ( pPrevious != nullptr ) {
+                                const Vector3f previous = box.Inverse.transformPoint( *pPrevious );
+                                const float half[3] = { box.HalfExtents.x, box.HalfExtents.y, box.HalfExtents.z };
+                                const float now[3] = { local.x, local.y, local.z };
+                                const float was[3] = { previous.x, previous.y, previous.z };
+                                float deepest = 0.0f;
+                                for ( int axis = 0; axis < 3; axis++ ) {
+                                    // The previous centre was outside the box on this
+                                    // axis and the centre is now beyond the *other*
+                                    // face: the box was crossed in one tick.
+                                    const float sign =
+                                        was[axis] > half[axis] ? 1.0f : ( was[axis] < -half[axis] ? -1.0f : 0.0f );
+                                    if ( sign == 0.0f || sign * now[axis] > -half[axis] ) {
+                                        continue;
+                                    }
+                                    const float toFace = half[axis] - sign * now[axis]; // to the face it entered
+                                    if ( toFace > deepest ) {
+                                        deepest = toFace;
+                                        normal = Vector3f( axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f,
+                                                           axis == 2 ? sign : 0.0f );
+                                        surface = local + normal * toFace;
+                                        signedDistance = -toFace;
+                                    }
+                                }
+                            }
+                            consider( box.Transform.transformPoint( surface ), normal, signedDistance );
                         } else {
-                            consider( closest, bWasAbove ? triangle.Normal : -triangle.Normal, -distance );
+                            // Centre inside: push out through the nearest face.
+                            const float dx = box.HalfExtents.x - std::abs( local.x );
+                            const float dy = box.HalfExtents.y - std::abs( local.y );
+                            const float dz = box.HalfExtents.z - std::abs( local.z );
+                            Vector3f axis( local.x < 0 ? -1.0f : 1.0f, 0, 0 );
+                            float d = dx;
+                            if ( dy < d ) {
+                                d = dy;
+                                axis = Vector3f( 0, local.y < 0 ? -1.0f : 1.0f, 0 );
+                            }
+                            if ( dz < d ) {
+                                d = dz;
+                                axis = Vector3f( 0, 0, local.z < 0 ? -1.0f : 1.0f );
+                            }
+                            if ( pPrevious != nullptr ) {
+                                // Entry face: the axis along which the previous
+                                // centre was the most outside.
+                                const Vector3f previous = box.Inverse.transformPoint( *pPrevious );
+                                const float ox = std::abs( previous.x ) - box.HalfExtents.x;
+                                const float oy = std::abs( previous.y ) - box.HalfExtents.y;
+                                const float oz = std::abs( previous.z ) - box.HalfExtents.z;
+                                if ( ox > 0.0f || oy > 0.0f || oz > 0.0f ) {
+                                    if ( ox >= oy && ox >= oz ) {
+                                        axis = Vector3f( previous.x < 0 ? -1.0f : 1.0f, 0, 0 );
+                                        d = box.HalfExtents.x + std::abs( local.x ) * ( ( previous.x < 0 ) == ( local.x < 0 ) ? -1.0f : 1.0f );
+                                    } else if ( oy >= oz ) {
+                                        axis = Vector3f( 0, previous.y < 0 ? -1.0f : 1.0f, 0 );
+                                        d = box.HalfExtents.y + std::abs( local.y ) * ( ( previous.y < 0 ) == ( local.y < 0 ) ? -1.0f : 1.0f );
+                                    } else {
+                                        axis = Vector3f( 0, 0, previous.z < 0 ? -1.0f : 1.0f );
+                                        d = box.HalfExtents.z + std::abs( local.z ) * ( ( previous.z < 0 ) == ( local.z < 0 ) ? -1.0f : 1.0f );
+                                    }
+                                }
+                            }
+                            const Vector3f normal = box.Transform.transformVector( axis ).normalized();
+                            consider( center - normal * d, normal, -d );
                         }
                     }
                 }
-            }
-            auto itBox = boxCells.find( CellKey( x, z ) );
-            if ( itBox != boxCells.end() ) {
-                for ( uint32_t index : itBox->second ) {
-                    if ( !seen.insert( 0x80000000u | index ).second ) {
-                        continue;
-                    }
-                    const Box &box = boxes[index];
-                    const Vector3f local = box.Inverse.transformPoint( center );
-                    const Vector3f clamped( Clamp( local.x, -box.HalfExtents.x, box.HalfExtents.x ),
-                                            Clamp( local.y, -box.HalfExtents.y, box.HalfExtents.y ),
-                                            Clamp( local.z, -box.HalfExtents.z, box.HalfExtents.z ) );
-                    const Vector3f delta = local - clamped;
-                    const float distance = delta.length();
-                    if ( distance >= radius ) {
-                        continue;
-                    }
-                    if ( distance > 1e-5f ) {
-                        // A sphere that passed right through a thin box in one
-                        // tick (a bridge railing, a deck slab) is nearest to the
-                        // far face, but it entered through the near one: push it
-                        // back out that way, or it leaves through the far side
-                        // and the car is through the railing.
-                        Vector3f surface = clamped;
-                        Vector3f normal( 0.0f, 1.0f, 0.0f );
-                        float signedDistance = distance;
-                        if ( pPrevious != nullptr ) {
-                            const Vector3f previous = box.Inverse.transformPoint( *pPrevious );
-                            const float half[3] = { box.HalfExtents.x, box.HalfExtents.y, box.HalfExtents.z };
-                            const float now[3] = { local.x, local.y, local.z };
-                            const float was[3] = { previous.x, previous.y, previous.z };
-                            float deepest = 0.0f;
-                            for ( int axis = 0; axis < 3; axis++ ) {
-                                // The previous centre was outside the box on this
-                                // axis and the centre is now beyond the *other*
-                                // face: the box was crossed in one tick.
-                                const float sign =
-                                    was[axis] > half[axis] ? 1.0f : ( was[axis] < -half[axis] ? -1.0f : 0.0f );
-                                if ( sign == 0.0f || sign * now[axis] > -half[axis] ) {
-                                    continue;
-                                }
-                                const float toFace = half[axis] - sign * now[axis]; // to the face it entered
-                                if ( toFace > deepest ) {
-                                    deepest = toFace;
-                                    normal = Vector3f( axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f,
-                                                       axis == 2 ? sign : 0.0f );
-                                    surface = local + normal * toFace;
-                                    signedDistance = -toFace;
-                                }
-                            }
+                auto itCapsule = chunk.CapsuleCells.find( CellKey( x, z ) );
+                if ( itCapsule != chunk.CapsuleCells.end() ) {
+                    for ( uint32_t index : itCapsule->second ) {
+                        if ( !seen.insert( 0x40000000u | index ).second ) {
+                            continue;
                         }
-                        consider( box.Transform.transformPoint( surface ), normal, signedDistance );
-                    } else {
-                        // Centre inside: push out through the nearest face.
-                        const float dx = box.HalfExtents.x - std::abs( local.x );
-                        const float dy = box.HalfExtents.y - std::abs( local.y );
-                        const float dz = box.HalfExtents.z - std::abs( local.z );
-                        Vector3f axis( local.x < 0 ? -1.0f : 1.0f, 0, 0 );
-                        float d = dx;
-                        if ( dy < d ) {
-                            d = dy;
-                            axis = Vector3f( 0, local.y < 0 ? -1.0f : 1.0f, 0 );
+                        const Capsule &capsule = chunk.Capsules[index];
+                        const Vector3f axisPoint = ClosestPointOnSegment( center, capsule.A, capsule.B );
+                        const Vector3f delta = center - axisPoint;
+                        const float distance = delta.length();
+                        if ( distance < radius + capsule.Radius && distance > 1e-5f ) {
+                            const Vector3f normal = delta * ( 1.0f / distance );
+                            consider( axisPoint + normal * capsule.Radius, normal, distance - capsule.Radius );
                         }
-                        if ( dz < d ) {
-                            d = dz;
-                            axis = Vector3f( 0, 0, local.z < 0 ? -1.0f : 1.0f );
-                        }
-                        if ( pPrevious != nullptr ) {
-                            // Entry face: the axis along which the previous
-                            // centre was the most outside.
-                            const Vector3f previous = box.Inverse.transformPoint( *pPrevious );
-                            const float ox = std::abs( previous.x ) - box.HalfExtents.x;
-                            const float oy = std::abs( previous.y ) - box.HalfExtents.y;
-                            const float oz = std::abs( previous.z ) - box.HalfExtents.z;
-                            if ( ox > 0.0f || oy > 0.0f || oz > 0.0f ) {
-                                if ( ox >= oy && ox >= oz ) {
-                                    axis = Vector3f( previous.x < 0 ? -1.0f : 1.0f, 0, 0 );
-                                    d = box.HalfExtents.x + std::abs( local.x ) * ( ( previous.x < 0 ) == ( local.x < 0 ) ? -1.0f : 1.0f );
-                                } else if ( oy >= oz ) {
-                                    axis = Vector3f( 0, previous.y < 0 ? -1.0f : 1.0f, 0 );
-                                    d = box.HalfExtents.y + std::abs( local.y ) * ( ( previous.y < 0 ) == ( local.y < 0 ) ? -1.0f : 1.0f );
-                                } else {
-                                    axis = Vector3f( 0, 0, previous.z < 0 ? -1.0f : 1.0f );
-                                    d = box.HalfExtents.z + std::abs( local.z ) * ( ( previous.z < 0 ) == ( local.z < 0 ) ? -1.0f : 1.0f );
-                                }
-                            }
-                        }
-                        const Vector3f normal = box.Transform.transformVector( axis ).normalized();
-                        consider( center - normal * d, normal, -d );
-                    }
-                }
-            }
-            auto itCapsule = capsuleCells.find( CellKey( x, z ) );
-            if ( itCapsule != capsuleCells.end() ) {
-                for ( uint32_t index : itCapsule->second ) {
-                    if ( !seen.insert( 0x40000000u | index ).second ) {
-                        continue;
-                    }
-                    const Capsule &capsule = capsules[index];
-                    const Vector3f axisPoint = ClosestPointOnSegment( center, capsule.A, capsule.B );
-                    const Vector3f delta = center - axisPoint;
-                    const float distance = delta.length();
-                    if ( distance < radius + capsule.Radius && distance > 1e-5f ) {
-                        const Vector3f normal = delta * ( 1.0f / distance );
-                        consider( axisPoint + normal * capsule.Radius, normal, distance - capsule.Radius );
                     }
                 }
             }
@@ -776,17 +874,23 @@ void VehicleWorldCollision::forEachRoadTriangle(
     const int32_t x1 = static_cast<int32_t>( std::floor( ( center.x + radius ) / kCellSize ) );
     const int32_t z0 = static_cast<int32_t>( std::floor( ( center.z - radius ) / kCellSize ) );
     const int32_t z1 = static_cast<int32_t>( std::floor( ( center.z + radius ) / kCellSize ) );
-    std::unordered_set<uint32_t> seen;
-    for ( int32_t z = z0; z <= z1; z++ ) {
-        for ( int32_t x = x0; x <= x1; x++ ) {
-            auto it = triangleCells.find( CellKey( x, z ) );
-            if ( it == triangleCells.end() ) {
-                continue;
-            }
-            for ( uint32_t index : it->second ) {
-                const Triangle &triangle = triangles[index];
-                if ( triangle.bRoad && seen.insert( index ).second ) {
-                    callback( triangle.A, triangle.B, triangle.C );
+    for ( const auto &pChunk : chunks ) {
+        const Chunk &chunk = *pChunk;
+        if ( !chunk.touches( x0, x1, z0, z1 ) ) {
+            continue;
+        }
+        std::unordered_set<uint32_t> seen;
+        for ( int32_t z = z0; z <= z1; z++ ) {
+            for ( int32_t x = x0; x <= x1; x++ ) {
+                auto it = chunk.TriangleCells.find( CellKey( x, z ) );
+                if ( it == chunk.TriangleCells.end() ) {
+                    continue;
+                }
+                for ( uint32_t index : it->second ) {
+                    const Triangle &triangle = chunk.Triangles[index];
+                    if ( triangle.bRoad && seen.insert( index ).second ) {
+                        callback( triangle.A, triangle.B, triangle.C );
+                    }
                 }
             }
         }
@@ -795,8 +899,10 @@ void VehicleWorldCollision::forEachRoadTriangle(
 
 void VehicleWorldCollision::logMaterialHistogram() const {
     std::map<uint32_t, uint32_t> road, other;
-    for ( const Triangle &triangle : triangles ) {
-        ( triangle.bRoad ? road : other )[triangle.Material]++;
+    for ( const auto &pChunk : chunks ) {
+        for ( const Triangle &triangle : pChunk->Triangles ) {
+            ( triangle.bRoad ? road : other )[triangle.Material]++;
+        }
     }
     for ( int32_t pass = 0; pass < 2; pass++ ) {
         std::string line;
@@ -810,18 +916,21 @@ void VehicleWorldCollision::logMaterialHistogram() const {
 }
 
 void VehicleWorldCollision::materialsAt( float x, float z, std::set<std::string> &out ) const {
-    const auto it = triangleCells.find( CellKey( static_cast<int32_t>( std::floor( x / kCellSize ) ), static_cast<int32_t>( std::floor( z / kCellSize ) ) ) );
-    if ( it == triangleCells.end() ) {
-        return;
-    }
-    for ( const uint32_t index : it->second ) {
-        const Triangle &t = triangles[index];
-        auto side = [&]( const Vector3f &a, const Vector3f &b ) { return ( b.x - a.x ) * ( z - a.z ) - ( b.z - a.z ) * ( x - a.x ); };
-        const float s0 = side( t.A, t.B ), s1 = side( t.B, t.C ), s2 = side( t.C, t.A );
-        if ( ( s0 >= 0 && s1 >= 0 && s2 >= 0 ) || ( s0 <= 0 && s1 <= 0 && s2 <= 0 ) ) {
-            char text[24];
-            snprintf( text, sizeof( text ), "%c%x", t.bRoad ? 'R' : 'S', t.Material );
-            out.insert( text );
+    for ( const auto &pChunk : chunks ) {
+        const Chunk &chunk = *pChunk;
+        const auto it = chunk.TriangleCells.find( CellKey( static_cast<int32_t>( std::floor( x / kCellSize ) ), static_cast<int32_t>( std::floor( z / kCellSize ) ) ) );
+        if ( it == chunk.TriangleCells.end() ) {
+            continue;
+        }
+        for ( const uint32_t index : it->second ) {
+            const Triangle &t = chunk.Triangles[index];
+            auto side = [&]( const Vector3f &a, const Vector3f &b ) { return ( b.x - a.x ) * ( z - a.z ) - ( b.z - a.z ) * ( x - a.x ); };
+            const float s0 = side( t.A, t.B ), s1 = side( t.B, t.C ), s2 = side( t.C, t.A );
+            if ( ( s0 >= 0 && s1 >= 0 && s2 >= 0 ) || ( s0 <= 0 && s1 <= 0 && s2 <= 0 ) ) {
+                char text[24];
+                snprintf( text, sizeof( text ), "%c%x", t.bRoad ? 'R' : 'S', t.Material );
+                out.insert( text );
+            }
         }
     }
 }

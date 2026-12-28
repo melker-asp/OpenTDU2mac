@@ -579,7 +579,14 @@ bool GSFile::loadFile( const char *pPath,
 
 void GSFile::prefetchFile( const char *pPath ) {
     if ( fileCacheBudget == 0 ) {
-        static const int32_t budgetMb = CmdLine::GetArgInt( "-filecachemb", 768 );
+        // A Mac with 8 GB swapped the 768 MB out again (it filled at ~40 MB a minute of driving), and macOS keeps the big
+        // files in its own cache anyway. 192 MB holds the banks around the car (113 MB at a start in an Ibiza town).
+#if defined( __APPLE__ )
+        constexpr int32_t kDefaultBudgetMb = 192;
+#else
+        constexpr int32_t kDefaultBudgetMb = 768;
+#endif
+        static const int32_t budgetMb = CmdLine::GetArgInt( "-filecachemb", kDefaultBudgetMb );
         if ( budgetMb <= 0 ) {
             return;
         }

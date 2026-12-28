@@ -556,7 +556,7 @@ private:
                                         const PipelineState &state );
     // Builds the VkPipeline (thread safe: only the device, the pipeline cache and the layout are touched).
     VkPipeline createPipeline( const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &state, VkRenderPass pass,
-                               const char *pMaterialName );
+                               const char *pMaterialName, VkPipelineCache cache = VK_NULL_HANDLE );
 
     // The pipeline manifest (2026-11-25): the inputs of every pipeline a run created, saved in
     // <userdata>/pipeline_manifest.bin. After the next run's materials exist, prewarmPipelines() re-creates the ones whose
@@ -577,6 +577,8 @@ private:
     void saveManifest();
     void recordManifest( const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &state, VkRenderPass pass );
     void adoptWarmedPipelines();
+    void submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &state,
+                         VkRenderPass pass, bool bNext );
     struct WarmPool;
     std::unique_ptr<WarmPool> pWarmPool;
     std::mutex warmMutex;
@@ -588,7 +590,18 @@ private:
     bool bManifestDirty = false;
     size_t lastWarmProgramCount = 0;
     uint32_t numWarmSubmitted = 0, numWarmAdopted = 0, numWarmHits = 0;
+    bool bOwnPipelineCaches = false;
+    std::vector<VkPipelineCache> workerCaches; // free ones, under warmMutex
+    bool bAsyncPipelines = false;
+    uint32_t numAsyncPipelines = 0, numSkippedDraws = 0;
+    uint64_t lastCacheSaveMs = 0;
 public:
+    // While set, a draw whose pipeline does not exist yet is left out and the pipeline is built on a worker: the object
+    // shows up a few frames later instead of the whole frame waiting (a Metal pipeline takes 10-300 ms). Only for passes
+    // that are drawn again every frame. bWillFinish: the caller ends the frame with finishPipelines.
+    void setAsyncPipelines( bool bEnable, bool bWillFinish = false );
+    // Waits until every pipeline handed to the workers is built and ready for the next frame.
+    void finishPipelines();
     // Re-creates the manifest pipelines whose programs exist by now on worker threads (cheap when nothing new is built).
     void prewarmPipelines();
 

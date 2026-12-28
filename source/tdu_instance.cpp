@@ -889,9 +889,10 @@ void TestDriveGameInstance::mainLoop() {
                 if ( pRender->canDrawScene() ) {
                     uint64_t vramUsed = 0, vramBudget = 0;
                     pRender->getDevice().getMemoryUsage( vramUsed, vramBudget );
-                    OTDU_LOG_INFO( "[perf] vram: %.0f MB used / %.0f MB budget\n",
+                    OTDU_LOG_INFO( "[perf] vram: %.0f MB used / %.0f MB budget, dynamic data at most %.1f MB a frame\n",
                                    vramUsed / ( 1024.0 * 1024.0 ),
-                                   vramBudget / ( 1024.0 * 1024.0 ) );
+                                   vramBudget / ( 1024.0 * 1024.0 ),
+                                   pRender->getDevice().getTransientPeak() / ( 1024.0 * 1024.0 ) );
                 }
                 updateMsSum = drawMsSum = frameMsSum = 0.0;
                 offscreenMsSum = mainMsSum = uiMsSum = endMsSum = 0.0;

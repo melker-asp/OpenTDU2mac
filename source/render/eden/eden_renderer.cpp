@@ -339,9 +339,13 @@ struct EdenRenderer::WarmPool {
             thread.join();
         }
     }
-    void submit( std::function<void()> job ) {
+    void submit( std::function<void()> job, bool bNext = false ) {
         std::lock_guard<std::mutex> lock( Mutex );
-        Queue.push_back( std::move( job ) );
+        if ( bNext ) {
+            Queue.push_front( std::move( job ) );
+        } else {
+            Queue.push_back( std::move( job ) );
+        }
         Pending++;
         Cv.notify_one();
     }
@@ -636,8 +640,9 @@ void EdenRenderer::destroy() {
     }
     saveManifest();
     if ( numWarmSubmitted != 0 ) {
-        OTDU_LOG_INFO( "EdenRenderer: pipeline warm-up: %u submitted, %u adopted, %u used on a first draw\n", numWarmSubmitted,
-                       numWarmAdopted, numWarmHits );
+        OTDU_LOG_INFO( "EdenRenderer: pipeline warm-up: %u submitted, %u adopted, %u used on a first draw; %u first asked for "
+                       "while driving, %u draws left out meanwhile\n",
+                       numWarmSubmitted, numWarmAdopted, numWarmHits, numAsyncPipelines, numSkippedDraws );
     }
     for ( auto &pipeline : pipelines ) {
         pDevice->destroyPipeline( pipeline.second );
@@ -1478,6 +1483,7 @@ void EdenRenderer::saveManifest() {
     }
     std::error_code error;
     std::filesystem::rename( temp, path, error );
+    bManifestDirty = false;
     OTDU_LOG_INFO( "EdenRenderer: pipeline manifest saved (%zu entries)\n", manifest.size() );
 }
 
@@ -1522,6 +1528,9 @@ void EdenRenderer::adoptWarmedPipelines() {
     }
     for ( auto &result : results ) {
         if ( result.second == VK_NULL_HANDLE ) {
+            if ( bAsyncPipelines ) {
+                pipelines.emplace( result.first, result.second ); // failed (logged): do not ask again every frame
+            }
             continue;
         }
         if ( pipelines.count( result.first ) != 0 ) {
@@ -1571,17 +1580,86 @@ void EdenRenderer::prewarmPipelines() {
         if ( pipelines.count( key ) != 0 || !warmKeys.insert( key ).second ) {
             continue;
         }
-        if ( pWarmPool == nullptr ) {
-            pWarmPool = std::make_unique<WarmPool>( 3 );
+        submitPipeline( key, mesh, pProgram, entry.State, pass, false );
+    }
+}
+
+void EdenRenderer::setAsyncPipelines( bool bEnable, bool bWillFinish ) {
+    bAsyncPipelines = bEnable;
+    bOwnPipelineCaches = bEnable && bWillFinish && pDevice != nullptr && pDevice->isPipelineCacheNew();
+    if ( !bEnable || !bManifestDirty || pDevice == nullptr ) {
+        return;
+    }
+    // Both caches used to be written only at a clean exit: after a crash or a forced quit the next start compiled
+    // everything again. While driving they are written every minute that brought something new, the big one on a worker.
+    const uint64_t now = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count() );
+    if ( now - lastCacheSaveMs < 60000 ) {
+        return;
+    }
+    lastCacheSaveMs = now;
+    saveManifest();
+    if ( pWarmPool != nullptr ) {
+        RenderDevice *pRenderDevice = pDevice;
+        pWarmPool->submit( [pRenderDevice]() { pRenderDevice->savePipelineCache(); } );
+    }
+}
+
+void EdenRenderer::finishPipelines() {
+    if ( pWarmPool == nullptr ) {
+        return;
+    }
+    pWarmPool->waitIdle();
+    adoptWarmedPipelines();
+    // The workers are idle: their own caches (submitPipeline) go into the one that is saved.
+    if ( !workerCaches.empty() ) {
+        vkMergePipelineCaches( pDevice->getDevice(), pDevice->getPipelineCache(), static_cast<uint32_t>( workerCaches.size() ),
+                               workerCaches.data() );
+        for ( VkPipelineCache cache : workerCaches ) {
+            vkDestroyPipelineCache( pDevice->getDevice(), cache, nullptr );
         }
-        numWarmSubmitted++;
-        const PipelineState state = entry.State;
-        pWarmPool->submit( [this, key, mesh, pProgram, state, pass]() {
-            VkPipeline pipeline = createPipeline( mesh, pProgram, state, pass, "warm" );
+        workerCaches.clear();
+    }
+}
+
+void EdenRenderer::submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram,
+                                   const PipelineState &state, VkRenderPass pass, bool bNext ) {
+    if ( pWarmPool == nullptr ) {
+        // How many pipelines are compiled side by side. On the Mac a first start waits for them (all cores but two: frame 1
+        // took 20.7 s on the main thread, 8.2 s with 3 workers, 5.4 s with 6 on an M2).
+        int32_t numWorkers = 3;
+#if defined( __APPLE__ )
+        numWorkers = std::clamp( static_cast<int32_t>( std::thread::hardware_concurrency() ) - 2, 3, 8 );
+#endif
+        pWarmPool = std::make_unique<WarmPool>( std::clamp( CmdLine::GetArgInt( "-pipelineworkers", numWorkers ), 1, 16 ) );
+    }
+    numWarmSubmitted++;
+    // MoltenVK holds the lock of a pipeline cache while Metal compiles, so workers that share one cache take turns. While
+    // the frame waits for all of them (finishPipelines) on a first start, each works with a cache of its own.
+    const bool bOwnCache = bOwnPipelineCaches;
+    pWarmPool->submit(
+        [this, key, mesh, pProgram, state, pass, bOwnCache]() {
+            VkPipelineCache cache = VK_NULL_HANDLE;
+            if ( bOwnCache ) {
+                std::lock_guard<std::mutex> lock( warmMutex );
+                if ( !workerCaches.empty() ) {
+                    cache = workerCaches.back();
+                    workerCaches.pop_back();
+                }
+            }
+            if ( bOwnCache && cache == VK_NULL_HANDLE ) {
+                VkPipelineCacheCreateInfo info = {};
+                info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+                vkCreatePipelineCache( pDevice->getDevice(), &info, nullptr, &cache );
+            }
+            VkPipeline pipeline = createPipeline( mesh, pProgram, state, pass, "warm", cache );
             std::lock_guard<std::mutex> lock( warmMutex );
             warmed.emplace_back( key, pipeline );
-        } );
-    }
+            if ( cache != VK_NULL_HANDLE ) {
+                workerCaches.push_back( cache );
+            }
+        },
+        bNext );
 }
 
 EdenRenderer::PipelineKey EdenRenderer::makePipelineKey( VkRenderPass pass, const EdenProgram *pProgram, const EdenMesh &mesh,
@@ -1656,9 +1734,12 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
         lastPipeline = it->second;
         return it->second;
     }
-    // Warmed on the workers (prewarmPipelines)? They are finished or finishing: take them, then look again.
+    // On the workers (prewarmPipelines, or a draw of an earlier frame)? Take what is finished, then look again. Only a
+    // pipeline that is really being built there is worth the wait.
     if ( pWarmPool != nullptr ) {
-        pWarmPool->waitIdle();
+        if ( !bAsyncPipelines && warmKeys.count( fullKey ) != 0 ) {
+            pWarmPool->waitIdle();
+        }
         adoptWarmedPipelines();
         it = pipelines.find( fullKey );
         if ( it != pipelines.end() ) {
@@ -1668,8 +1749,18 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
             return it->second;
         }
     }
-    VkPipeline pipeline = createPipeline( mesh, pProgram, st, currentPass != VK_NULL_HANDLE ? currentPass : pDevice->getRenderPass(),
-                                          material.Name.c_str() );
+    const VkRenderPass buildPass = currentPass != VK_NULL_HANDLE ? currentPass : pDevice->getRenderPass();
+    if ( bAsyncPipelines ) {
+        // Built on a worker; the draw is left out until it is there (setAsyncPipelines).
+        if ( warmKeys.insert( fullKey ).second ) {
+            submitPipeline( fullKey, mesh, pProgram, st, buildPass, true );
+            recordManifest( mesh, pProgram, st, currentPass );
+            numAsyncPipelines++;
+        }
+        numSkippedDraws++;
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipeline = createPipeline( mesh, pProgram, st, buildPass, material.Name.c_str() );
     pipelines[fullKey] = pipeline;
     recordManifest( mesh, pProgram, st, currentPass );
     if ( bLogPassMismatch ) {
@@ -1681,7 +1772,7 @@ VkPipeline EdenRenderer::getPipeline( const EdenMesh &mesh, const EdenMaterial &
 }
 
 VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram *pProgram, const PipelineState &st,
-                                         VkRenderPass pass, const char *pMaterialName ) {
+                                         VkRenderPass pass, const char *pMaterialName, VkPipelineCache cache ) {
     static const bool bSwapCull = CmdLine::HasArg( "-edenswapcull" );
     const uint32_t cullMode = st.CullMode;
     const uint32_t writeMask = st.WriteMask;
@@ -1828,6 +1919,14 @@ VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram
     VkPipelineMultisampleStateCreateInfo multisample = {};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    // -coldpipelines <n> (test aid): macOS keeps compiled Metal pipelines for every program and there is no switch to
+    // turn that off. The bits above the first are unused with one sample, but they change the generated Metal code, so
+    // each new n measures a first start on this Mac.
+    static const uint32_t coldPipelines = static_cast<uint32_t>( CmdLine::GetArgInt( "-coldpipelines", 0 ) );
+    const VkSampleMask sampleMask = 1u | coldPipelines << 1;
+    if ( coldPipelines != 0 ) {
+        multisample.pSampleMask = &sampleMask;
+    }
 
     VkPipelineDepthStencilStateCreateInfo depthStencil = {};
     depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -1893,8 +1992,8 @@ VkPipeline EdenRenderer::createPipeline( const EdenMesh &mesh, const EdenProgram
     VkPipeline pipeline = VK_NULL_HANDLE;
     static const bool bLogPipeTimes = CmdLine::HasArg( "-logpipetimes" );
     const auto pipeStart = std::chrono::steady_clock::now();
-    if ( vkCreateGraphicsPipelines( device, pDevice->getPipelineCache(), 1, &pipelineInfo, nullptr, &pipeline ) !=
-         VK_SUCCESS ) {
+    if ( vkCreateGraphicsPipelines( device, cache != VK_NULL_HANDLE ? cache : pDevice->getPipelineCache(), 1, &pipelineInfo,
+                                    nullptr, &pipeline ) != VK_SUCCESS ) {
         OTDU_LOG_WARN( "Eden: pipeline creation failed for %s\n", pProgram->Name.c_str() );
         pipeline = VK_NULL_HANDLE;
     }

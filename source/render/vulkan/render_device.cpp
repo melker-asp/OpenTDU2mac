@@ -26,6 +26,14 @@
 
 namespace {
 constexpr VkDeviceSize kTransientBufferSize = 512ull * 1024ull * 1024ull; // Z pre-pass + 3 shadow slices + scene
+// What each frame slot starts with (-transientmb <n>). A Mac shares its memory with the GPU and two buffers of 512 MB
+// were half of all the "video memory" of the game, so it starts small there and grows after a frame that came close
+// (growTransientBuffer), up to kTransientBufferSize.
+#if defined( __APPLE__ )
+constexpr int32_t kTransientStartMB = 192; // an Ibiza town at noon takes 130-140 MB
+#else
+constexpr int32_t kTransientStartMB = 512;
+#endif
 // One set per 2D draw (HUD movies at 4K, the map's whole road network, every
 // popup) plus the postfx passes; a heavy frame can pass 8192, and the postfx
 // chain drawing with a dropped set reads garbage - the cap is a ceiling, not
@@ -634,6 +642,7 @@ bool RenderDevice::createDevice() {
             cacheData.clear();
         }
     }
+    bPipelineCacheNew = cacheData.empty();
     VkPipelineCacheCreateInfo cacheInfo = {};
     cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
     cacheInfo.initialDataSize = cacheData.size();
@@ -949,6 +958,48 @@ void RenderDevice::destroySwapchain() {
     }
 }
 
+bool RenderDevice::createTransientBuffer( GPUBuffer &buffer, VkDeviceSize size ) {
+    VkBufferCreateInfo bufferInfo = {};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = size;
+    bufferInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    VmaAllocationCreateInfo allocCreateInfo = {};
+    allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
+    allocCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo allocationInfo = {};
+    GPUBuffer created;
+    if ( vmaCreateBuffer( allocator, &bufferInfo, &allocCreateInfo, &created.Buffer, &created.Allocation, &allocationInfo ) !=
+         VK_SUCCESS ) {
+        return false;
+    }
+    created.pMapped = allocationInfo.pMappedData;
+    created.Size = size;
+    buffer = created;
+    return true;
+}
+
+void RenderDevice::growTransientBuffer( FrameData &frame ) {
+    // The frame this slot recorded last: what it took plus what did not fit. The other slots follow at their own turn.
+    const VkDeviceSize wanted = frame.TransientOffset + frame.TransientMissing;
+    transientPeak = Max( transientPeak, wanted );
+    VkDeviceSize size = frame.TransientBuffer.Size;
+    while ( transientPeak > size / 8 * 7 && size < kTransientBufferSize ) {
+        size = Min( size / 2 * 3, kTransientBufferSize );
+    }
+    if ( size == frame.TransientBuffer.Size ) {
+        return;
+    }
+    GPUBuffer *pOld = new GPUBuffer( frame.TransientBuffer );
+    if ( !createTransientBuffer( frame.TransientBuffer, size ) ) {
+        delete pOld;
+        return;
+    }
+    frame.PendingBufferDeletes.push_back( pOld );
+    OTDU_LOG_INFO( "RenderDevice: transient buffer grows to %llu MB (a frame took %.1f MB)\n",
+                   static_cast<unsigned long long>( size / ( 1024 * 1024 ) ), transientPeak / ( 1024.0 * 1024.0 ) );
+}
+
 bool RenderDevice::createFrameResources() {
     VkCommandPoolCreateInfo poolInfo = {};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1010,20 +1061,9 @@ bool RenderDevice::createFrameResources() {
         descriptorPoolInfo.pPoolSizes = &poolSize;
         vkCreateDescriptorPool( device, &descriptorPoolInfo, nullptr, &frame.DescriptorPool );
 
-        VkBufferCreateInfo bufferInfo = {};
-        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferInfo.size = kTransientBufferSize;
-        bufferInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-        VmaAllocationCreateInfo allocCreateInfo = {};
-        allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
-        allocCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                                VMA_ALLOCATION_CREATE_MAPPED_BIT;
-        VmaAllocationInfo allocationInfo = {};
-        vmaCreateBuffer( allocator, &bufferInfo, &allocCreateInfo, &frame.TransientBuffer.Buffer,
-                         &frame.TransientBuffer.Allocation, &allocationInfo );
-        frame.TransientBuffer.pMapped = allocationInfo.pMappedData;
-        frame.TransientBuffer.Size = kTransientBufferSize;
+        const VkDeviceSize startSize =
+            static_cast<VkDeviceSize>( Max( CmdLine::GetArgInt( "-transientmb", kTransientStartMB ), 16 ) ) * 1024 * 1024;
+        createTransientBuffer( frame.TransientBuffer, Min( startSize, kTransientBufferSize ) );
     }
     for ( uint32_t i = 0; i < kFramesInFlight; i++ ) {
         if ( !bGpuTiming ) {
@@ -1347,7 +1387,9 @@ bool RenderDevice::beginFrame( const ColorRGBA &clearColor ) {
         OTDU_LOG_WARN( "Transient buffer overflow: %u allocation(s) skipped this frame\n", frame.TransientOverflows );
         frame.TransientOverflows = 0;
     }
+    growTransientBuffer( frame );
     frame.TransientOffset = 0;
+    frame.TransientMissing = 0;
 
     vkResetCommandPool( device, frame.CommandPool, 0 );
     VkCommandBufferBeginInfo beginInfo = {};
@@ -2594,6 +2636,7 @@ TransientAllocation RenderDevice::allocateTransient( VkDeviceSize size,
                            static_cast<unsigned long long>( size ) );
         }
         frame.TransientOverflows++;
+        frame.TransientMissing += size;
         return allocation;
     }
     frame.TransientOffset = offset + size;
