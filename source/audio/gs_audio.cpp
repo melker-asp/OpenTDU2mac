@@ -692,9 +692,11 @@ void GSAudio::update( float deltaTime ) {
                 list += " " + client.first + ":" + std::to_string( client.second );
             }
             const double rms = levelSamples > 0 ? std::sqrt( levelSquares / static_cast<double>( levelSamples ) ) : 0.0;
-            OTDU_LOG_INFO( "Audio level: peak %.3f, rms %.3f, %llu samples,%s\n", levelPeak, rms,
+            OTDU_LOG_INFO( "Audio level: peak %.3f (played %.3f), rms %.3f, %llu samples,%s\n", levelPeak,
+                           levelOutPeak > 0.0f ? levelOutPeak : levelPeak, rms,
                            static_cast<unsigned long long>( levelSamples ), list.empty() ? " no voice" : list.c_str() );
             levelPeak = 0.0f;
+            levelOutPeak = 0.0f;
             levelSquares = 0.0;
             levelSamples = 0;
         }
@@ -841,6 +843,29 @@ void GSAudio::mixLocked( float *pOut, int32_t numFrames ) {
     }
 }
 
+void GSAudio::limitPeaks( float *pSamples, int32_t numFrames ) {
+    // Full throttle with the radio on mixes to peaks of 1.2 - 2.3. Windows turns
+    // such peaks down itself (the limiter of its shared audio mode), CoreAudio
+    // cuts them off, which crackles. Down at once, back up in about 0.2 s.
+    constexpr float kCeiling = 0.98f;
+    const float release = 1.0f - std::exp( -1.0f / ( 0.2f * static_cast<float>( outputRate ) ) );
+    for ( int32_t f = 0; f < numFrames; f++ ) {
+        float *pFrame = pSamples + static_cast<size_t>( f ) * outputChannels;
+        float peak = 0.0f;
+        for ( int32_t c = 0; c < outputChannels; c++ ) {
+            peak = Max( peak, std::fabs( pFrame[c] ) );
+        }
+        limiterGain += ( 1.0f - limiterGain ) * release;
+        if ( peak * limiterGain > kCeiling ) {
+            limiterGain = kCeiling / peak;
+        }
+        for ( int32_t c = 0; c < outputChannels; c++ ) {
+            pFrame[c] *= limiterGain;
+        }
+        levelOutPeak = Max( levelOutPeak, peak * limiterGain );
+    }
+}
+
 void SDLCALL GSAudio::DeviceCallback( void *pUserData, SDL_AudioStream *pStream, int additionalAmount,
                                       int totalAmount ) {
     GSAudio *pAudio = static_cast<GSAudio *>( pUserData );
@@ -860,6 +885,9 @@ void SDLCALL GSAudio::DeviceCallback( void *pUserData, SDL_AudioStream *pStream,
             }
             pAudio->levelSamples += pAudio->mixBuffer.size();
         }
+#if defined( __APPLE__ )
+        pAudio->limitPeaks( pAudio->mixBuffer.data(), numFrames );
+#endif
     }
     SDL_PutAudioStreamData( pStream, pAudio->mixBuffer.data(), numFrames * frameSize );
 }

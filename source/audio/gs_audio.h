@@ -208,6 +208,8 @@ private:
     float levelPeak = 0.0f;       // audio thread, under the mutex
     double levelSquares = 0.0;
     uint64_t levelSamples = 0;
+    float levelOutPeak = 0.0f; // after limitPeaks
+    float limiterGain = 1.0f;
     uint64_t lastTickNs = 0;
 
     mutable std::mutex mutex;
@@ -224,6 +226,7 @@ private:
     void loadSetup();
     void computeVoice( Voice &voice ) const;
     void mixLocked( float *pOut, int32_t numFrames );
+    void limitPeaks( float *pSamples, int32_t numFrames );
     Voice *findVoice( VoiceHandle handle );
     const Voice *findVoice( VoiceHandle handle ) const;
 
