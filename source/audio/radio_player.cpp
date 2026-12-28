@@ -117,18 +117,18 @@ constexpr float kPreloadLeadSeconds = 20.0f;
 
 const RadioPlayer::Station RadioPlayer::kEmptyStation;
 
-void RadioPlayer::loadSetupNames( std::vector<Track> &tracks ) {
+std::vector<std::string> RadioPlayer::readSetupNames() {
+    std::vector<std::string> names;
     std::vector<uint8_t> data;
     if ( gpFile == nullptr || !gpFile->loadFile( kRadioSetup, data ) ) {
-        return;
+        return names;
     }
     XmbDocument setup;
     if ( !setup.load( data.data(), data.size() ) ) {
-        return;
+        return names;
     }
     // ProjectExport { TrackExport[] Tracks { f32 Duration; f32[] Markers;
     // f32 LoopStart; f32 LoopEnd; string Name; u32 Hashcode } }.
-    std::vector<std::string> names;
     XmbValue root = setup.getRoot();
     for ( uint32_t i = 0; i < root.getArraySize( "Tracks" ); i++ ) {
         std::string name = root.getArrayElement( "Tracks", i )["Name"].asString();
@@ -138,6 +138,10 @@ void RadioPlayer::loadSetupNames( std::vector<Track> &tracks ) {
         }
         names.push_back( std::move( name ) );
     }
+    return names;
+}
+
+void RadioPlayer::matchSetupNames( const std::vector<std::string> &names, std::vector<Track> &tracks ) {
     // Match the banks (their file names are the lowercased setup names).
     uint32_t numMatched = 0;
     for ( Track &track : tracks ) {
@@ -304,7 +308,33 @@ bool RadioPlayer::load() {
         SplitName( PathToDisplay( file.stem() ), track );
         retailTracks.push_back( std::move( track ) );
     }
-    loadSetupNames( retailTracks );
+    // The songs inside the bigfiles cannot be listed: setup.xmb names them (it
+    // also names the adverts, which are not in this folder).
+    const std::vector<std::string> setupNames = readSetupNames();
+    std::vector<Track> archivedTracks;
+    for ( const std::string &name : setupNames ) {
+        const std::string fileName = ToLower( name ) + ".bnk";
+        const std::string bank = kRadioMusicFolder + std::string( "/" ) + fileName;
+        const auto isLoose = [&]( const std::filesystem::path &file ) {
+            return ToLower( PathToUtf8( file.filename() ) ) == fileName;
+        };
+        if ( std::any_of( files.begin(), files.end(), isLoose ) || !gpFile->fileExists( bank.c_str() ) ) {
+            continue;
+        }
+        Track track;
+        track.Bank = bank;
+        SplitName( ToLower( name ), track );
+        archivedTracks.push_back( std::move( track ) );
+    }
+    if ( !archivedTracks.empty() ) {
+        // By file name, as the unpacked folder is, so the stations get the same songs.
+        retailTracks.insert( retailTracks.end(), archivedTracks.begin(), archivedTracks.end() );
+        std::sort( retailTracks.begin(), retailTracks.end(),
+                   []( const Track &a, const Track &b ) { return a.Bank < b.Bank; } );
+        const auto same = []( const Track &a, const Track &b ) { return a.Bank == b.Bank; };
+        retailTracks.erase( std::unique( retailTracks.begin(), retailTracks.end(), same ), retailTracks.end() );
+    }
+    matchSetupNames( setupNames, retailTracks );
     // Artist / title of the setup.xmb spelling (the file name is the fallback).
     for ( Track &track : retailTracks ) {
         if ( track.Name.empty() ) {

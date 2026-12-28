@@ -121,6 +121,27 @@ inline uint64_t GetIdentifier64bit( const char *pString ) {
     return hashcode;
 }
 
+// The full name behind an identifier whose first (up to 8) characters are known:
+// what is left when they are taken out of the slots are the characters that
+// follow. Exact up to 8 characters after the known ones, which covers the
+// building names ("ETUN_A" -> "ETUN_A_1275I"); the result is uppercase.
+inline std::string CompleteIdentifier( uint64_t hashcode, const std::string &start ) {
+    const size_t known = start.size() < 8 ? start.size() : 8;
+    std::string name = start.substr( 0, known );
+    for ( size_t i = known; i < known + 8; i++ ) {
+        const uint32_t slot = static_cast<uint32_t>( i & 7 );
+        uint8_t c = static_cast<uint8_t>( hashcode >> ( slot * 8 ) );
+        if ( slot < known ) {
+            c = static_cast<uint8_t>( c - static_cast<uint8_t>( toupper( static_cast<unsigned char>( start[slot] ) ) ) );
+        }
+        if ( c == 0 ) {
+            break;
+        }
+        name += static_cast<char>( c );
+    }
+    return name;
+}
+
 inline std::string IdentifierToString( uint64_t hashcode ) {
     std::string str;
     for ( uint32_t i = 0; i < 8; i++ ) {

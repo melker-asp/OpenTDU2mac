@@ -2326,6 +2326,15 @@ void MapScreen::loadRealtorPreviews() {
         }
         spotBanks[GetIdentifier64bit( upper.c_str() )] = stem;
     }
+    // The bigfiles cannot be listed, but the record holds enough to name its bank.
+    for ( const Spot &spot : spots ) {
+        const std::string stem = lower( CompleteIdentifier( spot.Id, spot.Name ) );
+        const std::string path = gpFile->getBankFolder() + "frontend/allres/mapscreens/spots/" + stem + ".bnk";
+        if ( spotBanks.count( spot.Id ) == 0 && !spot.bChallenge && gpFile->fileExists( path.c_str() ) ) {
+            spotBanks[spot.Id] = stem;
+        }
+    }
+    OTDU_LOG_INFO( "MapScreen: %zu shop picture banks\n", spotBanks.size() );
     for ( const Spot &spot : spots ) {
         const auto found = spotBanks.find( spot.Id );
         if ( found != spotBanks.end() ) {

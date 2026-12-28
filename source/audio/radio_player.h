@@ -99,7 +99,8 @@ public:
 
 private:
     // sound/radio/setup.xmb: the original spellings of the track names.
-    void loadSetupNames( std::vector<Track> &tracks );
+    static std::vector<std::string> readSetupNames();
+    static void matchSetupNames( const std::vector<std::string> &names, std::vector<Track> &tracks );
     // The retail stations, from the song banks (round robin [INF]).
     void loadRetailStations( const std::vector<Track> &tracks );
     // The custom stations: the subfolders of the stations folder.
