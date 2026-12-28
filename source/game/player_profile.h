@@ -287,6 +287,7 @@ std::map<int32_t, TunerCarParts> OwnedCarTunerParts;
     // bought at a dealer; -1 = the starter car (the FREERIDE default). FREERIDE
     // loads it at enter [INF: the retail current-car record is ENC].
     int32_t DrivenCarId = -1;
+    int32_t CarBeforeMarco = -2; // DrivenCarId when story step 12 lent the player Marco's car (not saved; -2 = not yet)
     // The clothes picked in a house's walk-in closet (HOME.vmf dressing):
     // DBClothe _parttype -> _id_num. They replace the DBPNJ slots of the
     // player's avatar config wherever it is built (EdenAvatar::load).

@@ -176,6 +176,7 @@ bool GMCinViewer::enter( TestDriveGameInstance *pInstance ) {
     }
     IntroCinematic::Setup setup;
     setup.Bank = request.Bank;
+    setup.InteriorBank = request.InteriorBank;
     if ( CmdLine::HasArg( "-loghouses" ) && gpDatabase != nullptr ) {
         XmbValue dbRoot = gpDatabase->getDocument().getRoot();
         for ( uint32_t i = 0; i < dbRoot.getArraySize( "DBHouse" ); i++ ) {

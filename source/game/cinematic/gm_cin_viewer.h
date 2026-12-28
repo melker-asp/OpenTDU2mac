@@ -30,6 +30,7 @@ struct CinViewerRequest {
     // request must follow the island).
     std::string Island;
     std::string ExteriorPrefix;
+    std::string InteriorBank; // a room the scene also shows ("interior/irs_a.bnk"), empty = none
     // The scene car: the player's current one (bPlayerCar) instead of the
     // bank's default PosCam car (the California). CarActor: the .sce actor
     // that animates it when the bank has no Entity__CinCar (the car wash's

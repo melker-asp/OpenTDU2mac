@@ -200,7 +200,7 @@ private:
     void startGoHome();
     void finishCaravanStep();
     void startHawaiFirstFreeride();
-    void tickHawaiFirstFreeride();
+    void tickHawaiFirstFreeride( float deltaTime );
     float frogTimer = 0.0f;
     float frogLastGauge = 0.0f; // +0x708
     int32_t frogLostChains = 0; // +0x704
@@ -248,6 +248,18 @@ private:
     int32_t testCarOverride = -1;
     std::string pendingStartTest, pendingOpenSchool, pendingQuest;
     int32_t questFrames = 0;
+    // The FROG lesson's voice (0xadd420): Todd's lines of pack_freeridefrog, one at a time.
+    float frogLineLeft = 0.0f; // s until the next line may start
+    bool bFrogBankSaid = false;
+    bool bFrogStopSaid = false;
+    bool bFrogEnding = false; // the last line is playing, step 9 comes after it
+    std::string frogLastLine;
+    void sayFrog( const char *pLine, int32_t variants );
+    // Step 12: Marco Luzzini's own car with him in it (-1: the player's car), his line and the step's clock.
+    int32_t storyCarOverride = -1;
+    float hawaiTimer = 300.0f;
+    bool bMarcoSaid = false;
+    void startFirstFlight( const Vector3f &landing, float heading );
     bool bPendingCredits = false; // the game was just won: the credits roll once the drive is up
     int32_t creditsFrames = 0;
     // The cup scene (cup_win.bnk) of a cup just completed.

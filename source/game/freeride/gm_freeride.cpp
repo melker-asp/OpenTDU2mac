@@ -108,6 +108,28 @@ Quaternionf Conjugate( const Quaternionf &q ) { return Quaternionf( -q.x, -q.y, 
 // pool_interior_spec.md 4.1].
 bool FindSpotEntranceById( const std::string &island, uint64_t id, Vector3f &outPosition, float &outHeading );
 
+// Story step 12, or the landing that begins it: Hawaii after step 11 without the beach hut.
+bool IsHawaiFirstFreeride( const std::string &island ) {
+    const PlayerProfile &profile = GetPlayerProfile();
+    return island == "hawai" && ( profile.StoryStep == 12 ||
+                                  ( profile.StoryStep == 11 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0A_1276" ) ) ) );
+}
+
+// DBEnvironnement "Marco_Luzzini_Car" [DATA]; -1 when it is missing.
+int32_t MarcoCarId() {
+    if ( gpDatabase == nullptr ) {
+        return -1;
+    }
+    XmbValue root = gpDatabase->getDocument().getRoot();
+    for ( uint32_t i = 0; i < root.getArraySize( "DBEnvironnement" ); i++ ) {
+        XmbValue row = root.getArrayElement( "DBEnvironnement", i );
+        if ( row["_variable"].asString() == "Marco_Luzzini_Car" ) {
+            return static_cast<int32_t>( row["_value"].asFloat( -1.0f ) );
+        }
+    }
+    return -1;
+}
+
 bool FindSpotEntrance( const std::string &island, const char *pSpotName, Vector3f &outPosition, float &outHeading ) {
     return FindSpotEntranceById( island, GetIdentifier64bit( pSpotName ), outPosition, outHeading );
 }
@@ -675,6 +697,15 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
                        bTp ? ", spawn overridden" : "" );
     }
     firstFreerideTime = CmdLine::HasArg( "-storytime" ) ? CmdLine::GetArgInt( "-storytime", 90 ) : kFirstFreerideTime;
+    if ( IsHawaiFirstFreeride( islandName ) && testCarOverride < 0 ) {
+        PlayerProfile &profile = GetPlayerProfile();
+        if ( profile.CarBeforeMarco == -2 ) {
+            profile.CarBeforeMarco = profile.DrivenCarId;
+        }
+        if ( profile.CarBeforeMarco == profile.DrivenCarId ) { // a car bought or taken since then is the one driven
+            storyCarOverride = MarcoCarId();
+        }
+    }
     // -car <_car_file_name>: drive / -vehtest another DBCarPhysicsData car
     // (the rims keep the California's; the tyre radius comes from the DB).
     if ( const char *pCar = CmdLine::GetArgValue( "-car" ) ) {
@@ -699,6 +730,8 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
     } else if ( testCarOverride >= 0 && CinematicCar::DescFromDatabase( testCarOverride, carDesc ) ) {
         // A racing school test: the school's own car (VMod), loaded with the world as the retail does per test.
         OTDU_LOG_INFO( "FREERIDE: the school's car %d '%s'\n", testCarOverride, carDesc.FileName.c_str() );
+    } else if ( storyCarOverride >= 0 && CinematicCar::DescFromDatabase( storyCarOverride, carDesc ) ) {
+        OTDU_LOG_INFO( "FREERIDE: story step 12: Marco Luzzini's car %d '%s'\n", storyCarOverride, carDesc.FileName.c_str() );
     } else {
         // The car the player picked in a house garage or drove out of a dealer
         // (PlayerProfile::DrivenCarId); an unknown / no longer owned id keeps
@@ -2353,8 +2386,7 @@ void GMFreeRide::startDriving() {
         startGoHome();
     } else if ( GetPlayerProfile().StoryStep == 10 && islandName == "ibiza" ) {
         finishCaravanStep(); // a save from the caravan: driving again ends the step
-    } else if ( islandName == "hawai" && ( GetPlayerProfile().StoryStep == 12 ||
-                ( GetPlayerProfile().StoryStep == 11 && !IsHouseOwned( GetIdentifier64bit( "EPH_L0A_1276" ) ) ) ) ) {
+    } else if ( IsHawaiFirstFreeride( islandName ) ) {
         startHawaiFirstFreeride();
     } else {
         hud.showGoal( LocStr( 5038, "Enjoy!" ) );
@@ -5961,11 +5993,52 @@ static bool ModIslandStart( const std::string &island, Vector3f &position, float
     return false;
 }
 
+void GMFreeRide::startFirstFlight( const Vector3f &landing, float heading ) {
+    // The first flight to Hawaii: C_FIRST_TAKE_OFF of the Ibiza airport's own bank (0x987f10), then CINE kind 0x29
+    // C_FIRST_LANDED: Marco Luzzini waits with his car (0x9881a0) [CODE]. The save still stands on Ibiza, so a quit
+    // in the scenes only means the flight is taken again.
+    CinViewerRequest landed;
+    landed.Bank = "scenarics/cinematics/island/isl_firstlanded.bnk";
+    landed.Cinematic = "C_FIRST_LANDED";
+    landed.bFromStory = true;
+    landed.Island = "hawai";
+    landed.ExteriorPrefix = "eair_b";
+    landed.InteriorBank = "interior/iair_b.bnk"; // 0xd607a9 [CODE]
+    landed.PickX = 7043.0f; // the spot EAIR_B [DATA: spots.bin]
+    landed.PickZ = 16932.0f;
+    landed.CarActor = "CIN_CAR_MARCO";
+    landed.bReturnAt = true;
+    landed.ReturnPosition = landing;
+    landed.ReturnYaw = heading;
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = "islands/ibiza/exterior/eair_a.bnk";
+    request.Cinematic = "C_FIRST_TAKE_OFF";
+    request.bFromStory = true;
+    request.Island = "ibiza";
+    request.ExteriorPrefix = "eair_a";
+    request.PickX = 16780.0f; // the spot EAIR_A [DATA]
+    request.PickZ = 27512.0f;
+    request.bPlayerCar = true;
+    request.Car = carDesc;
+    request.CarActor = "PLAYER_CAR";
+    request.After.push_back( landed );
+    hud.closeEnterSpot();
+    hud.closeGoal();
+    OTDU_LOG_INFO( "FREERIDE: the first flight to Hawaii: %s -> %s\n", request.Cinematic.c_str(), landed.Cinematic.c_str() );
+    pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+}
+
 void GMFreeRide::travelToIsland( const std::string &island ) {
     Vector3f entrance;
     float heading = 0.0f;
     if ( !ModIslandStart( island, entrance, heading ) && !FindSpotByBankPrefix( island, "EAIR", entrance, heading ) ) {
         OTDU_LOG_WARN( "FREERIDE: travel to '%s': no airport spot, staying on '%s'\n", island.c_str(), islandName.c_str() );
+        return;
+    }
+    if ( islandName == "ibiza" && island == "hawai" && GetPlayerProfile().StoryStep == 11 && IsHawaiFirstFreeride( island ) &&
+         !CmdLine::HasArg( "-noflightcine" ) ) {
+        startFirstFlight( entrance, heading );
         return;
     }
     StoryHandoff &handoff = GetStoryHandoff();
@@ -6426,8 +6499,7 @@ void GMFreeRide::finishCaravanStep() {
 
 void GMFreeRide::startHawaiFirstFreeride() {
     // The first landing (0x987f70): the beach hut EPH_L0A is given and becomes the home; step 12 enter
-    // (0xadf046): the GPS on it. Not ported: C_FIRST_LANDED, Marco Luzzini's car with him as the passenger,
-    // and the 300 s after which the retail starts the step again.
+    // (0xadf046): the GPS on it, Marco Luzzini's car with him as the passenger (enter / loadOccupants).
     PlayerProfile &profile = GetPlayerProfile();
     float heading = 0.0f;
     if ( !FindSpotEntrance( "hawai", "EPH_L0A_1276", hawaiHomeEntrance, heading ) ) {
@@ -6438,6 +6510,8 @@ void GMFreeRide::startHawaiFirstFreeride() {
     GrantHouse( "EPH_L0A_1276", true );
     SaveProfile( "story step 12" );
     bHawaiFirstFreeride = true;
+    hawaiTimer = static_cast<float>( CmdLine::GetArgInt( "-hawaitime", 300 ) ); // test: -hawaitime s
+    bMarcoSaid = false;
     hud.showGoal( "Go Home" ); // [INF] the retail shows no text here in readable code
     mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
     mapScreen.setTarget( hawaiHomeEntrance );
@@ -6445,9 +6519,22 @@ void GMFreeRide::startHawaiFirstFreeride() {
                    hawaiHomeEntrance.x, hawaiHomeEntrance.z, mapScreen.getRouteLength() );
 }
 
-void GMFreeRide::tickHawaiFirstFreeride() {
+void GMFreeRide::tickHawaiFirstFreeride( float deltaTime ) {
     if ( !bHawaiFirstFreeride || state != eState::Drive ) {
         return;
+    }
+    // The step's clock: Marco speaks at 100 s left, at 0 the retail starts the step again (0xadef33 / 0xadf01b) [CODE]:
+    // the GPS line comes back for a player who dropped it.
+    hawaiTimer -= deltaTime;
+    if ( !bMarcoSaid && hawaiTimer < 100.0f && bPassengerSeated ) {
+        bMarcoSaid = true;
+        SchoolVoice::PlayPackLine( "pack_firstfreeride", "islands-welcome_freeridehawai" );
+    }
+    if ( hawaiTimer < 0.0f ) {
+        hawaiTimer = 300.0f;
+        bMarcoSaid = false;
+        mapScreen.setTarget( hawaiHomeEntrance );
+        OTDU_LOG_INFO( "FREERIDE: story step 12: 300 s over, the GPS is set again\n" );
     }
     // Step 12 tick: under 40 m from the house -> step 13 "Igloo First Intro" (CINE kind 0x2b).
     const Vector3f car = carWorld.getTranslation();
@@ -6827,6 +6914,14 @@ void GMFreeRide::loadOccupants() {
         if ( !bPassengerSeated ) {
             OTDU_LOG_WARN( "FREERIDE: passenger STO_Tess_Phone not loaded\n" );
         }
+    }
+    // Steps 8 / 9: Todd (0xadd890), step 12: Marco Luzzini in his own car (0xadf046) [CODE].
+    const char *pStoryPassenger = ( storyStep == 8 || storyStep == 9 ) && islandName == "ibiza" ? "SPT_Todd_Bishop"
+                                  : storyCarOverride >= 0                                        ? "SPT_Marco_Luzzini"
+                                                                                                 : nullptr;
+    if ( pStoryPassenger != nullptr && testCarOverride < 0 ) {
+        bPassengerSeated = passenger.load( avatars, pStoryPassenger, SeatedAvatar::eSeat::Passenger, driverBank );
+        OTDU_LOG_INFO( "FREERIDE: story passenger '%s' %s\n", pStoryPassenger, bPassengerSeated ? "seated" : "not loaded" );
     }
     if ( !bDriverSeated ) {
         OTDU_LOG_WARN( "FREERIDE: driver avatar '%s' not loaded\n", config.c_str() );
@@ -9066,7 +9161,7 @@ void GMFreeRide::tick( float deltaTime ) {
             updateRaceGates();
             tickTessMission( deltaTime );
             tickFrogTutorial( deltaTime );
-            tickHawaiFirstFreeride();
+            tickHawaiFirstFreeride( deltaTime );
             tickJaneMission( deltaTime );
             tickOutlawChase( deltaTime );
             float raceTime = 0.0f;
