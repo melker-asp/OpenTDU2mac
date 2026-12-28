@@ -178,6 +178,8 @@ struct SceneTimes {
     // and the draws it recorded (the rest is the scene traversal).
     double Record[Count] = {};
     uint64_t Draws[Count] = {};
+    uint64_t Triangles[Count] = {};
+    uint64_t LastTriangles = 0;
     double LastRecord = 0.0;
     uint64_t LastDraws = 0;
     const EdenRenderer *pRenderer = nullptr;
@@ -189,6 +191,7 @@ struct SceneTimes {
         if ( pRenderer != nullptr ) {
             LastRecord = pRenderer->getRecordMsTotal();
             LastDraws = pRenderer->getRecordCountTotal();
+            LastTriangles = pRenderer->getTriangleCountTotal();
         }
     }
     void mark( eStep step ) {
@@ -202,6 +205,8 @@ struct SceneTimes {
             Draws[step] += draws - LastDraws;
             LastRecord = record;
             LastDraws = draws;
+            Triangles[step] += pRenderer->getTriangleCountTotal() - LastTriangles;
+            LastTriangles = pRenderer->getTriangleCountTotal();
         }
     }
     void endFrame() {
@@ -226,8 +231,9 @@ struct SceneTimes {
             std::string line;
             char part[96];
             for ( uint32_t i = 0; i < Count; i++ ) {
-                snprintf( part, sizeof( part ), "  %s %.1f/%.1f ms %llu dr", kNames[i], Record[i] / Frames, Sum[i] / Frames,
-                          static_cast<unsigned long long>( Draws[i] / Frames ) );
+                snprintf( part, sizeof( part ), "  %s %.1f/%.1f ms %llu dr %llu ktri", kNames[i], Record[i] / Frames,
+                          Sum[i] / Frames, static_cast<unsigned long long>( Draws[i] / Frames ),
+                          static_cast<unsigned long long>( Triangles[i] / Frames / 1000 ) );
                 line += part;
             }
             OTDU_LOG_INFO( "[perf] record/pass:%s\n", line.c_str() );
@@ -245,6 +251,20 @@ static uint32_t EnvironmentSize() {
     return size;
 }
 #define kEnvironmentSize EnvironmentSize()
+// Instance LOD distances of the reflection views (the car's cube, the sea's
+// mirror), -reflectionlod <percent of the main view's>. Their targets have
+// about a third of the main view's pixels per degree, so on the Mac 30 % gives
+// the same size of error on screen for a fraction of the vertices.
+static float ReflectionLodScale() {
+#if defined( __APPLE__ )
+    constexpr int32_t kDefaultPercent = 30;
+#else
+    constexpr int32_t kDefaultPercent = 100;
+#endif
+    static const float scale =
+        static_cast<float>( Clamp( CmdLine::GetArgInt( "-reflectionlod", kDefaultPercent ), 5, 100 ) ) / 100.0f;
+    return scale;
+}
 constexpr uint64_t kTD_Building = 0x183157b81c6cff57ull;
 constexpr uint64_t kTD_Furnitures = 0xd5013ed0db79afafull;
 constexpr uint64_t kTD_FurnituresAlt = 0xd5013ed0dcacafafull;
@@ -949,7 +969,9 @@ void EdenSceneView::renderEnvironment( const EdenSceneParams &mainScene, bool bA
         sky.drawStars( *pRenderer, params, pWeather );
         drawClouds( *pRenderer );
         world.setMinInstanceRatio( 0.02f );
+        world.setViewLodScale( ReflectionLodScale() );
         world.draw( *pRenderer, params.CameraPosition );
+        world.setViewLodScale( 1.0f );
         // -mininstratio <r>: the same screen-size cull (instance radius / distance) for the main view and
         // the shadow passes, default off. A draw-call lever for the phone: far small vegetation goes first.
         static const float mainRatio = CmdLine::HasArg( "-mininstratio" ) ? static_cast<float>( atof( CmdLine::GetArgValue( "-mininstratio" ) ) ) : 0.0f;
@@ -1629,7 +1651,9 @@ void EdenSceneView::renderOffscreen() {
             const Vector3f mainCamera = params.CameraPosition;
             ocean.renderReflection( *pRenderer, params, pWeather,
                                     [this, mainCamera]( EdenRenderer &renderer, const EdenSceneParams & ) {
+                                        world.setViewLodScale( ReflectionLodScale() );
                                         world.draw( renderer, mainCamera );
+                                        world.setViewLodScale( 1.0f );
                                         drawObjects( renderer, ePass::Reflection );
                                     } );
         }

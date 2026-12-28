@@ -106,6 +106,9 @@ public:
     // Small instance culling (size / distance below the ratio are skipped):
     // low resolution passes (environment cube faces). 0: off.
     inline void setMinInstanceRatio( float ratio ) { minInstanceRatio = ratio; }
+    // Distance scale of the instance LOD pick for the views drawn next (1 = the
+    // main view): the small reflection targets show less detail anyway.
+    inline void setViewLodScale( float scale ) { viewLodScale = scale; }
     // Ocean on / off (island ocean, the TD_Ocean nodes of the areas and
     // sectors): closed rooms rendered without the island.
     void setOceanVisible( bool bVisible ) {
@@ -567,6 +570,7 @@ private:
     GPUTexture *pRipples[16] = {};
     GPUTexture *pPuddles = nullptr;
     float minInstanceRatio = 0.0f;
+    float viewLodScale = 1.0f;
     bool bNightLights = false; // the street lamp glow gate (setNightLights)
     float rippleScroll = 0.0f;
     float rippleTimer = 0.0f;

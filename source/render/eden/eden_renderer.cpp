@@ -2646,6 +2646,7 @@ void EdenRenderer::recordDrawImpl( const EdenMesh &mesh, const EdenMaterial &mat
     packet.FirstIndex = mesh.FirstIndex;
     packet.VertexOffset = mesh.VertexOffset;
     numDrawCalls++;
+    triangleCountTotal += mesh.IndexCount / 3;
     // -logdrawfamilies: every 120 frames, the draws by shader family and how
     // many distinct (mesh, material) pairs they are - the instancing potential
     // (docs/PERF_PLAN.md 0a).

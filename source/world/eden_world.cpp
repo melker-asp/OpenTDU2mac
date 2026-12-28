@@ -1329,7 +1329,9 @@ void EdenWorld::drawInstances( EdenRenderer &renderer, Sector &sector, const Vec
     // to the data's own LOD distances (100 % = retail). Read per frame so the
     // Advanced settings row applies without a reload.
     const float distanceScale = static_cast<float>( Clamp( GetGameOptions().DrawDistance, 50, 150 ) ) / 100.0f;
-    const float lodFactor = gpConfig != nullptr ? gpConfig->getVideoSettings().GlobalLodFactor : 1.0f;
+    // The LOD thresholds are squared distances, so is the view's scale here.
+    const float lodFactor =
+        ( gpConfig != nullptr ? gpConfig->getVideoSettings().GlobalLodFactor : 1.0f ) * viewLodScale * viewLodScale;
     Vector4f planes[6];
     for ( int i = 0; i < 6; i++ ) {
         const int axis = i / 2;

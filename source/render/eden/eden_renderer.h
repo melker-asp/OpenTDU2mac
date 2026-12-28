@@ -280,6 +280,7 @@ public:
     // recording (docs/PERF_PLAN.md 0a).
     double getRecordMsTotal() const { return recordMsTotal; }
     uint64_t getRecordCountTotal() const { return recordCountTotal; }
+    uint64_t getTriangleCountTotal() const { return triangleCountTotal; }
     inline const Matrix4x4f &getViewProjection() const { return viewProjection; }
     // Shadow casters: the light view-projection in double; while set, the
     // world-view-projection constant is formed from it in double (the float
@@ -535,6 +536,7 @@ private:
     uint64_t parallelFlushes = 0, parallelDraws = 0, inlineFlushDraws = 0;
     double recordMsTotal = 0.0;
     uint64_t recordCountTotal = 0;
+    uint64_t triangleCountTotal = 0;
     bool bInScene;
     bool bReady;
 

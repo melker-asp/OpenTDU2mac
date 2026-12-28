@@ -1899,6 +1899,7 @@ void RenderDevice::recordPassBarrier( VkCommandBuffer commandBuffer ) {
     // are not honoured by MoltenVK: on an M3 the scene pass read the shadow
     // buffer before it was written (ground missing in ~1 frame in 3).
     static const bool bNoBarrier = CmdLine::HasArg( "-nopassbarrier" );
+    static const bool bVertexBarrier = !CmdLine::HasArg( "-novertexbarrier" );
     VkMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -1909,7 +1910,7 @@ void RenderDevice::recordPassBarrier( VkCommandBuffer commandBuffer ) {
     vkCmdPipelineBarrier( commandBuffer,
                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                          VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                          ( bVertexBarrier ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT : 0 ) | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                           0, 1, &barrier, 0, nullptr, 0, nullptr );
