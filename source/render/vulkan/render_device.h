@@ -390,6 +390,8 @@ public:
     // VMA's device memory usage, summed over the heaps (perf logging: a device
     // lost after a long drive is often the driver running out of memory).
     void getMemoryUsage( uint64_t &usedBytes, uint64_t &budgetBytes ) const;
+    // The most dynamic data one frame has taken so far (allocateTransient).
+    uint64_t getTransientPeak() const { return transientPeak; }
 
     // GPU pass timing (-loggputimes): a timestamp pair per named pass,
     // recorded in the frame's command buffer and read back when the frame
@@ -415,6 +417,7 @@ private:
         // per minute, which read as a hang. The count still lands in the last
         // line of the frame.
         uint32_t TransientOverflows = 0;
+        VkDeviceSize TransientMissing = 0; // bytes that did not fit
         std::vector<GPUTexture *> PendingTextureDeletes;
         std::vector<GPUBuffer *> PendingBufferDeletes;
         // The queues of the PREVIOUS recycle of this slot: a destroy queued
@@ -543,6 +546,7 @@ private:
     VkPipelineLayout defaultPipelineLayout;
     VkPipelineCache pipelineCache;
     bool bPipelineCacheNew = true;
+    VkDeviceSize transientPeak = 0;
     std::unordered_map<uint32_t, VkSampler> samplers;
     std::string pendingScreenshot;
     bool pendingScreenshotStamp = true;
@@ -556,6 +560,8 @@ private:
     bool createMainRenderPass();
     VkRenderPass getTargetRenderPass( VkFormat colorFormat, VkFormat depthFormat, bool bClear );
     bool createFrameResources();
+    bool createTransientBuffer( GPUBuffer &buffer, VkDeviceSize size );
+    void growTransientBuffer( FrameData &frame );
     void flushPendingDeletes( FrameData &frame );
     VkCommandBuffer beginImmediateCommands();
     void endImmediateCommands( VkCommandBuffer commandBuffer );
