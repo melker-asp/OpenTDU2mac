@@ -1579,8 +1579,13 @@ void EdenRenderer::finishPipelines() {
 void EdenRenderer::submitPipeline( const PipelineKey &key, const EdenMesh &mesh, const EdenProgram *pProgram,
                                    const PipelineState &state, VkRenderPass pass, bool bNext ) {
     if ( pWarmPool == nullptr ) {
-        // -pipelineworkers <n>: how many pipelines are compiled side by side.
-        pWarmPool = std::make_unique<WarmPool>( std::clamp( CmdLine::GetArgInt( "-pipelineworkers", 3 ), 1, 16 ) );
+        // How many pipelines are compiled side by side. On the Mac a first start waits for them (all cores but two: frame 1
+        // took 20.7 s on the main thread, 8.2 s with 3 workers, 5.4 s with 6 on an M2).
+        int32_t numWorkers = 3;
+#if defined( __APPLE__ )
+        numWorkers = std::clamp( static_cast<int32_t>( std::thread::hardware_concurrency() ) - 2, 3, 8 );
+#endif
+        pWarmPool = std::make_unique<WarmPool>( std::clamp( CmdLine::GetArgInt( "-pipelineworkers", numWorkers ), 1, 16 ) );
     }
     numWarmSubmitted++;
     // MoltenVK holds the lock of a pipeline cache while Metal compiles, so workers that share one cache take turns. While
