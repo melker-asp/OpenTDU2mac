@@ -95,6 +95,11 @@ public:
     bool load( const char *pPath );
     bool loadFromMemory( std::vector<uint8_t> &&bankBuffer, const char *pName );
     void unload();
+    // A model bank is read by the names in it ("california.3dd", ".dhk",
+    // "california_max.xmb"...). A mod that puts another car's bank under this
+    // car's file name keeps that car's names inside: they are renamed here. Does
+    // nothing for a bank that has a "<model name>.3dd".
+    void setModelName( const std::string &modelName );
     // Exchanges the contents (a bank loaded on a worker is handed to its owner).
     void swap( Bank &other );
 

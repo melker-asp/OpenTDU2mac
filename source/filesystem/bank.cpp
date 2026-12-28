@@ -77,6 +77,28 @@ bool Bank::loadFromMemory( std::vector<uint8_t> &&bankBuffer,
     return true;
 }
 
+void Bank::setModelName( const std::string &modelName ) {
+    if ( findEntry( modelName.c_str(), "3dd" ) != nullptr ) {
+        return;
+    }
+    const std::vector<const BankEntry *> scenes = findEntriesByExtension( "3dd" );
+    if ( scenes.empty() ) {
+        return;
+    }
+    const std::string oldName = ToLower( scenes[0]->Name );
+    for ( BankEntry &entry : entries ) {
+        const std::string name = ToLower( entry.Name );
+        for ( const char *pSuffix : { "", "_max", "_min", "_color" } ) {
+            if ( name == oldName + pSuffix ) {
+                entry.Name = modelName + pSuffix;
+                entry.Filename = entry.Name + "." + entry.Extension;
+            }
+        }
+    }
+    OTDU_LOG_INFO( "Bank '%s' holds the model '%s', used as '%s'\n", bankPath.c_str(), oldName.c_str(),
+                   modelName.c_str() );
+}
+
 uint32_t Bank::resolveIndex( const uint8_t *pIndexes,
                              uint32_t numEntries,
                              uint32_t index ) const {

@@ -623,6 +623,7 @@ bool LoadVehicleSetup( const std::string &carFileName, VehicleSetup &out ) {
     Bank bank;
     if ( bank.load( ( gpFile->getBankFolder() + "vehicules/high/" + carName + ".bnk" ).c_str() ) ) {
         out.bHasCarBank = true;
+        bank.setModelName( carName );
         out.TorqueMax = ReadXmbCurve( bank, carName + "_max.xmb" );
         out.TorqueMin = ReadXmbCurve( bank, carName + "_min.xmb" );
         if ( const BankEntry *pDhk = bank.findEntry( ( carName + ".dhk" ).c_str() ) ) {
