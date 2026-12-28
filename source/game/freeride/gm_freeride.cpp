@@ -7897,6 +7897,7 @@ void GMFreeRide::tick( float deltaTime ) {
             }
             const std::string leftBank = interior.getSpotBank(); // exit() clears it
             const bool bLeftHouse = interior.isHouse();
+            const bool bLeftCaravan = bLeftHouse && interior.getHouseSpot() == "EPH_L0C_1254I";
             interior.exit();
             // Out of the door (the owner, 2026-11-05: "houses out side the
             // house that you was in"): the car waits at the spot's road-side
@@ -7922,6 +7923,12 @@ void GMFreeRide::tick( float deltaTime ) {
             // spawn-time apply that waited for the renderer).
             applyTunerParts();
             OTDU_LOG_INFO( "FREERIDE: back in the car\n" );
+            // Going into the caravan ends step 9 in the retail; the GPS arrival gives 10 before that, unless the
+            // player had another target.
+            if ( GetPlayerProfile().StoryStep == 9 && bLeftCaravan ) {
+                GetPlayerProfile().StoryStep = 10;
+                ApplyStoryGrants();
+            }
             if ( GetPlayerProfile().StoryStep == 10 && bLeftHouse ) {
                 finishCaravanStep();
             }
