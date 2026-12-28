@@ -39,6 +39,8 @@ public:
     inline bool isLoaded() const { return player.isLoaded(); }
     inline bool isOpen() const { return bOpen; }
     inline bool isInOptions() const { return bInOptions; }
+    // The pause key, while the menu is open: closes it from any page.
+    bool wasClosePressed() const;
 
     // Locks an entry (the original does it per game mode: "quit" is disabled
     // in a race, "options" in a cinematic...).
@@ -99,6 +101,7 @@ private:
     int32_t clockOverrideHours_ = -1, clockOverrideMinutes_ = 0;
     bool bOpen = false;
     bool bInOptions = false;
+    bool bRightMouseHeld = false;
     bool bClosing = false; // pause_out animation playing
     float closeTimer = 0.0f;
     eResult result = eResult::None;
@@ -155,6 +158,9 @@ private:
     static constexpr const char *kControlsPcPath =
         "/options/controls_menu/content_menu/pc";
     void tickControlsPage();
+    bool isControlsListActive();
+    void tickControlsMouse( bool bListActive );
+    void endControlsPageTest();
     void fillControlsList();
     bool bControlsPendingFill = false; // bind:open: fill + play the page's 'open'
     int32_t controlsOffset = 0;        // the first row of the 9-line window

@@ -8000,7 +8000,7 @@ void GMFreeRide::tick( float deltaTime ) {
     // Pause menu (MAIN.vmf): ESC opens it, ESC again (or "Resume") closes it.
     // The world is frozen while it is up (the HUD keeps its last state).
     if ( pauseMenu.isOpen() ) {
-        if ( gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( pauseMenu.wasClosePressed() ) {
             // ESC is bound to MENU_PAUSE and MENU_BACK: close, do not send
             // the "back" key of the movie (that is the options screen).
             pauseMenu.close();

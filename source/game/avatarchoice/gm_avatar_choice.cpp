@@ -251,7 +251,7 @@ void GMAvatarChoice::tick( float deltaTime ) {
     // Pause menu (MAIN.vmf): ESC opens it in the walk mode (during the C_INTRO
     // cinematic and the character choice ESC keeps its own role).
     if ( pauseMenu.isOpen() ) {
-        if ( gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        if ( pauseMenu.wasClosePressed() ) {
             pauseMenu.close();
             return;
         }

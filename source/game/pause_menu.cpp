@@ -6,6 +6,7 @@
 #include "flash/flash_localization.h"
 #include "flash/gs_flash.h"
 #include "config/gs_config.h"
+#include "game/flash_mouse.h"
 #include "game/advanced_graphics.h"
 #include "game/freeride/licence_photo.h"
 #include "game/game_options.h"
@@ -822,7 +823,7 @@ bool PauseMenu::load() {
                 gpInput->RestoreControls( controlsBackup );
                 bOnControlsPage = false;
                 bBindCaptureArmed = false;
-                player.setVariable( "/:fake", "" );
+                endControlsPageTest();
                 GetAdvancedGraphics().setVideoPageHint( bOnVideoPage );
                 player.gotoLabel( "/options/controls_menu", "close", true );
                 OTDU_LOG_INFO(
@@ -1222,6 +1223,23 @@ void PauseMenu::tickMovieInput( float deltaTime ) {
     // captures it) and must not reach the movie's own buttons.
     if ( bOnControlsPage && bBindCaptureArmed ) {
         return;
+    }
+    // The mouse: the movie has its own roll over / release handlers on the
+    // squares, the option rows, their arrows and sliders and the prompt bar
+    // [DATA, MAIN.vmf]. The list of the Controls page is the exception: the
+    // movie only gets the pointer there (tickControlsMouse).
+    if ( bOnControlsPage && isControlsListActive() ) {
+        player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), gpInput->wasMouseMoved(), false, false );
+    } else {
+        SendMouse( player );
+    }
+    if ( bInOptions && bRowsExtended && ( openPage == eRowsPage::Video || openPage == eRowsPage::Gamma ) ) {
+        // The page moved its focus itself: the game's own focus follows.
+        const std::string row = player.getVariable( openPage == eRowsPage::Video ? "/options/video:numParam"
+                                                                                 : "/options/gamma:numParam" );
+        if ( !row.empty() ) {
+            focusSlot = atoi( row.c_str() );
+        }
     }
     // The menus take the keys through their own key-press buttons
     // (-logpausekeys: 201 on(keyPress) handlers in MAIN.vmf): Up / Down /
@@ -1799,7 +1817,7 @@ void PauseMenu::onOptionsCommand( const std::string &command ) {
             gpInput->RestoreControls( controlsBackup );
             bOnControlsPage = false;
             bBindCaptureArmed = false;
-            player.setVariable( "/:fake", "" );
+            endControlsPageTest();
             GetAdvancedGraphics().setVideoPageHint( bOnVideoPage );
             OTDU_LOG_INFO( "PauseMenu: controls page back (bindings restored)" );
         } else if ( what == "vadt" ) {
@@ -1808,7 +1826,7 @@ void PauseMenu::onOptionsCommand( const std::string &command ) {
             }
             bOnControlsPage = false;
             bBindCaptureArmed = false;
-            player.setVariable( "/:fake", "" );
+            endControlsPageTest();
             GetAdvancedGraphics().setVideoPageHint( bOnVideoPage );
         } else if ( what == "bind:delt" ) {
             // Unbind: the selected row (the movie's line_view) of the window.
@@ -1818,7 +1836,10 @@ void PauseMenu::onOptionsCommand( const std::string &command ) {
             const int32_t row = controlsOffset + lineView - 1;
             if ( lineView >= 1 &&
                  row >= 0 && row < static_cast<int32_t>( std::size( kControlRows ) ) ) {
-                gpInput->clearPadBinding( kControlRows[row].Action );
+                // As in the bind dialog: a pad that is not there keeps its buttons.
+                if ( gpInput->getGamepad() != nullptr ) {
+                    gpInput->clearPadBinding( kControlRows[row].Action );
+                }
                 gpInput->clearKeyboardBinding( kControlRows[row].Action );
                 fillControlsList();
                 OTDU_LOG_INFO( "PauseMenu: controls unbind '%s'\n",
@@ -2450,9 +2471,12 @@ void PauseMenu::removeExtraOptionRows() {
 // variable-bound to them, the same law as the gamma rows' param_title); the
 // pad-glyph icon sits at content/command_bind/icon and its frame label picks
 // the glyph (a / b / x / y / lb / rb / lt / rt / stick arrows). A row shows
-// the pad binding when the action has one, else the keyboard's; the device
+// the pad binding when a pad is there and the action has one, else the keyboard's; the device
 // column follows. Lines past the row count play the movie's 'empty' state.
 void PauseMenu::fillControlsList() {
+    // Without a pad the list is the keyboard's (and a pad binding is only the
+    // fallback): the player would otherwise never see the keys.
+    const bool bPadFirst = gpInput->getGamepad() != nullptr || gpInput->getLastDevice() == GSInput::eDevice::D_Pad;
     const int32_t rowCount = static_cast<int32_t>( std::size( kControlRows ) );
     const int32_t maxOffset = Max( 0, rowCount - kControlViewLines );
     controlsOffset = Clamp( controlsOffset, 0, maxOffset );
@@ -2470,11 +2494,13 @@ void PauseMenu::fillControlsList() {
         // An unset 'lock' reads as locked in the page's PlayAnimValidate (the
         // Enter on the row answers sndp:wrong and never opens the binder).
         player.setVariableNumber( linePath + ":lock", 0 );
+        player.setVariableBool( linePath + ":_buttons", false ); // tickControlsMouse
         const ControlRow &controlRow = kControlRows[row];
         player.setVariable( linePath + ":control_name", controlRow.pName );
         const GSInput::PadBinding *pad = nullptr;
         for ( const GSInput::PadBinding &binding : gpInput->getPadBindings() ) {
-            if ( binding.Action == controlRow.Action ) {
+            if ( binding.Action == controlRow.Action &&
+                 ( bPadFirst || gpInput->getKeyboardScancodes( controlRow.Action ).empty() ) ) {
                 pad = &binding;
                 break;
             }
@@ -2496,9 +2522,7 @@ void PauseMenu::fillControlsList() {
             const std::vector<int32_t> &scancodes =
                 gpInput->getKeyboardScancodes( controlRow.Action );
             if ( !scancodes.empty() ) {
-                const char *pKey = SDL_GetScancodeName(
-                    static_cast<SDL_Scancode>( scancodes.front() ) );
-                std::string name = pKey != nullptr ? pKey : "";
+                std::string name = GSInput::GetKeyLabel( scancodes.front() );
                 if ( !name.empty() ) {
                     name[0] = static_cast<char>(
                         toupper( static_cast<unsigned char>( name[0] ) ) );
@@ -2568,6 +2592,75 @@ void PauseMenu::fillControlsList() {
                            false );
 }
 
+// _root.fake also switches the movie to its author's test values (an Xbox 360
+// with test menus) [DATA, menu_sq]: the real ones back.
+void PauseMenu::endControlsPageTest() {
+    player.setVariable( "/:fake", "" );
+    player.setVariableNumber( "/:WhatPlatform", 1.0 );
+    player.setVariableBool( "/:IsPC_X360", false );
+}
+
+// The mouse on the Controls page. Its rows ask an object `list` of the exe for
+// the selection, and with `fake` set their click is always the right button's
+// (Unbind), so their own buttons are off (fillControlsList) and the game does
+// what the prompts say: left = Bind, right = Unbind, the wheel scrolls. The
+// bar's glyphs press their key; the movie's own buttons there would act a
+// second time.
+bool PauseMenu::isControlsListActive() {
+    const FlashPlayer::Clip *pPc = player.findClip( kControlsPcPath );
+    return pPc != nullptr && pPc->CurrentFrame == 26 && !pPc->bPlaying; // label 'stop' [DATA]
+}
+
+void PauseMenu::tickControlsMouse( bool bListActive ) {
+    const bool bRight = gpInput->isMouseButtonDown( SDL_BUTTON_RIGHT );
+    const bool bRightClicked = bRight && !bRightMouseHeld;
+    bRightMouseHeld = bRight;
+    if ( !bListActive ) {
+        return;
+    }
+    if ( gpInput->getMouseWheel() != 0.0f ) {
+        player.sendKey( gpInput->getMouseWheel() > 0.0f ? 14 : 15 );
+        return;
+    }
+    const bool bClicked = gpInput->wasMouseClicked();
+    if ( !gpInput->wasMouseMoved() && !bClicked && !bRightClicked ) {
+        return;
+    }
+    float mouseX = 0.0f, mouseY = 0.0f;
+    player.getMouseStagePosition( mouseX, mouseY );
+    for ( int32_t line = 1; line <= kControlViewLines; line++ ) {
+        float x = 0.0f, y = 0.0f;
+        constexpr float kRowWidth = 845.0f, kRowHeight = 45.0f; // line1 .. scrollBar, line1 .. line2 [DATA]
+        if ( controlsOffset + line > static_cast<int32_t>( std::size( kControlRows ) ) ||
+             !player.getClipStagePosition( std::string( kControlsPcPath ) + "/line" + std::to_string( line ), x, y ) ||
+             mouseX < x || mouseX > x + kRowWidth || mouseY < y || mouseY >= y + kRowHeight ) {
+            continue;
+        }
+        const std::string lineView = std::string( kControlsPcPath ) + ":line_view";
+        const int32_t previous = atoi( player.getVariable( lineView ).c_str() );
+        if ( previous != line ) {
+            player.invokeWithNumbers( kControlsPcPath, "PlayAnimSelectionOut", { static_cast<double>( previous ) } );
+            player.setVariableNumber( lineView, line );
+            player.invokeWithNumbers( kControlsPcPath, "PlayAnimSelectionIn", { static_cast<double>( line ) } );
+            controlsLastLineView = line; // not a wrap of the keys
+            PlayFrontEndCue( "move" );
+        }
+        if ( bClicked || bRightClicked ) {
+            player.sendKey( bClicked ? 13 : 6 );
+        }
+        return;
+    }
+    static const std::pair<const char *, uint8_t> kBar[] = { { "y_", 121 }, { "x_", 120 }, { "b_", 8 } };
+    for ( const auto &glyph : kBar ) {
+        float x = 0.0f, y = 0.0f;
+        if ( bClicked && player.getClipStagePosition( std::string( "/help2/txt/" ) + glyph.first, x, y ) &&
+             mouseX > x - 25.0f && mouseX < x + 170.0f && std::fabs( mouseY - y ) < 28.0f ) {
+            player.sendKey( glyph.second );
+            return;
+        }
+    }
+}
+
 // Per tick while the Controls page is up. Three jobs:
 //  1. the fill (one tick after 'bind:open', when the page rests on its
 //     'loading' frame): write the rows and play the page's 'open' - the
@@ -2618,6 +2711,9 @@ void PauseMenu::tickControlsPage() {
             }
             DumpSubtrees( *player.getRoot(), "/", player.getMovie(),
                           "controls_menu", 0, 8, 40 );
+            if ( FlashPlayer::Clip *pHelp = player.findClip( "/help2" ) ) {
+                DumpDisplayList( *pHelp, 0, &player.getDefinitions() );
+            }
         }
         return;
     }
@@ -2746,7 +2842,10 @@ void PauseMenu::tickControlsPage() {
                 } else if ( cap.Scancode >= 0 ) {
                     gpInput->setKeyboardBinding( kControlRows[row].Action,
                                                  cap.Scancode );
-                    gpInput->clearPadBinding( kControlRows[row].Action );
+                    // A pad that is not there now keeps its buttons.
+                    if ( gpInput->getGamepad() != nullptr ) {
+                        gpInput->clearPadBinding( kControlRows[row].Action );
+                    }
                     bApplied = true;
                 } else if ( cap.PadButton >= 0 || cap.PadAxis >= 0 ) {
                     gpInput->setPadBinding( kControlRows[row].Action, cap );
@@ -2764,6 +2863,7 @@ void PauseMenu::tickControlsPage() {
         return;
     }
     bBindCaptureArmed = false;
+    tickControlsMouse( isControlsListActive() );
     // The scroll (see the comment above): the movie wraps line_view 9 -> 1
     // on Down at the last view line; with rows below the window that is the
     // scroll-down signal (and 1 -> 9 the scroll-up).
@@ -3023,6 +3123,21 @@ void PauseMenu::dumpClockDebug() {
         "PauseMenu: clock disp TimeArray '%s' i '%s'\n",
         player.getVariable( std::string( kDisp ) + ":TimeArray" ).c_str(),
         player.getVariable( std::string( kDisp ) + ":i" ).c_str() );
+}
+
+bool PauseMenu::wasClosePressed() const {
+    if ( !gpInput->wasPressed( eInputAction::IA_MenuPause ) ) {
+        return false;
+    }
+#if defined( __APPLE__ )
+    // Escape is Back too (the pages show an X for it): on the option pages it
+    // goes one page back and answers the bind dialog, or a changed binding is
+    // lost without the question. The Start button of a pad still closes all.
+    if ( bInOptions && gpInput->wasPressed( eInputAction::IA_MenuBack ) ) {
+        return false;
+    }
+#endif
+    return true;
 }
 
 void PauseMenu::close() {
