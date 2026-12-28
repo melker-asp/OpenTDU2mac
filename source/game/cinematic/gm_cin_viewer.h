@@ -71,6 +71,7 @@ struct CinViewerRequest {
     bool bReturnAt = false;
     Vector3f ReturnPosition;
     float ReturnYaw = 0.0f;
+    std::string ReturnSpot; // or at this spot's road-side entrance (StoryHandoff::EntranceSpot)
     bool bCredits = false; // copied to the StoryHandoff: the credits roll when the drive resumes
 };
 CinViewerRequest &GetCinViewerRequest();

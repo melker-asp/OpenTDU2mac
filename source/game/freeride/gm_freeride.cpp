@@ -6426,9 +6426,26 @@ void GMFreeRide::tickTessMission( float deltaTime ) {
     }
 }
 
+void GMFreeRide::sayFrog( const char *pLine, int32_t variants ) {
+    // The pack's lines, picked among their variants (0x9ebcd0: index and count into the pack's animation list, which
+    // is in name order) [CODE + INF: the names of the indices].
+    std::string line = std::string( "freeride_frog_" ) + pLine;
+    if ( variants > 1 ) {
+        int32_t pick = rand() % variants;
+        if ( line + "_" + static_cast<char>( 'a' + pick ) == frogLastLine ) {
+            pick = ( pick + 1 ) % variants; // never the same remark twice in a row
+        }
+        line += std::string( "_" ) + static_cast<char>( 'a' + pick );
+        frogLastLine = line;
+    }
+    frogLineLeft = SchoolVoice::PlayPackLine( "pack_freeridefrog", line ) + 0.5f; // 0.5 s between lines (0xe89030) [CODE]
+}
+
 void GMFreeRide::startFrogTutorial() {
-    // Step 8 enter (0xade7f2): timer 300 s, the GPS target cleared, goal TUTO_FROG (loc 4034).
-    // Todd as the passenger and his "FROG" voice lines are not ported.
+    // Step 8 enter (0xade7f2): timer 300 s, the GPS target cleared, goal TUTO_FROG (loc 4034). Todd is the passenger
+    // (loadOccupants).
+    bFrogBankSaid = bFrogStopSaid = bFrogEnding = false;
+    sayFrog( "01", 1 ); // 0xadd407
     bFrogTutorial = true;
     bFrogBanked = false;
     frogLostChains = 0;
@@ -6445,17 +6462,51 @@ void GMFreeRide::tickFrogTutorial( float deltaTime ) {
     }
     // 0xadd420: a bank ends it, so does the third time the running gauge falls back to 0, and the timer.
     frogTimer -= deltaTime;
+    const bool bQuiet = frogLineLeft <= 0.0f;
+    frogLineLeft = Max( 0.0f, frogLineLeft - deltaTime );
     const float gauge = risk.getGauge();
-    if ( frogLastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
-        frogLostChains++;
-        OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
-    }
+    const float lastGauge = frogLastGauge;
     frogLastGauge = gauge;
-    const char *pReason = bFrogBanked ? "banked" : ( frogLostChains > 2 ? "three chains lost" : ( frogTimer < 0.0f ? "time" : nullptr ) );
-    if ( pReason == nullptr ) {
-        return;
+    if ( !bFrogEnding ) {
+        // Todd's remarks, in the order of the retail's tests: the level can be banked (it interrupts), a crash with a
+        // running gauge, the gauge up by more than 20, the car standing still (once per stop) [CODE].
+        const bool bStopped = vehicle.getSpeedKmh() < 1.0f;
+        if ( risk.isBanking() ) {
+            if ( !bFrogBankSaid ) {
+                sayFrog( "06", 2 );
+                bFrogBankSaid = true;
+            }
+        } else {
+            bFrogBankSaid = false;
+            if ( risk.isHit() ) {
+                if ( bQuiet && lastGauge > 0.0f && frogLostChains < 2 ) {
+                    sayFrog( "04", 3 );
+                }
+            } else if ( gauge > lastGauge + 20.0f ) {
+                if ( bQuiet ) {
+                    sayFrog( "03", 4 );
+                }
+            } else if ( bStopped && !bFrogStopSaid && bQuiet ) {
+                sayFrog( "05", 2 );
+                bFrogStopSaid = true;
+            }
+        }
+        bFrogStopSaid = bFrogStopSaid && bStopped;
+        if ( lastGauge > 0.0f && gauge <= 0.0f && !bFrogBanked ) {
+            frogLostChains++;
+            OTDU_LOG_INFO( "FREERIDE: Tuto FROG: the gauge fell to 0 (%d of 3)\n", frogLostChains );
+        }
+        if ( !bFrogBanked && ( frogLostChains > 2 || frogTimer < 0.0f ) ) {
+            sayFrog( "07", 1 );
+            bFrogEnding = true;
+        } else if ( bFrogBanked ) {
+            bFrogEnding = true;
+        }
     }
-    // The retail waits for the end of Todd's last line here.
+    if ( !bFrogEnding || frogLineLeft > 0.0f ) {
+        return; // the step ends with Todd's last line
+    }
+    const char *pReason = bFrogBanked ? "banked" : ( frogLostChains > 2 ? "three chains lost" : "time" );
     bFrogTutorial = false;
     GetPlayerProfile().StoryStep = 9;
     SaveProfile( "story step 9" );
@@ -6471,6 +6522,9 @@ void GMFreeRide::startGoHome() {
     float caravanHeading = 0.0f;
     if ( FindSpotEntrance( islandName, "EPH_L0C_1254I", caravanEntrance, caravanHeading ) ) {
         hud.showGoal( "Go Home" ); // [DATA] the step's own name
+        if ( bPassengerSeated ) {
+            sayFrog( "08", 1 ); // Todd rides along (0xadebf7) [CODE]
+        }
         mapScreen.tickRoute( carWorld.getTranslation(), 0.0f );
         mapScreen.setTarget( caravanEntrance );
         OTDU_LOG_INFO( "FREERIDE: story step 9 'Go Home': GPS to the caravan (%.0f, %.0f), route %.0f m\n",
@@ -10059,6 +10113,10 @@ void GMFreeRide::tick( float deltaTime ) {
             GetPlayerProfile().StoryStep = 10;
             if ( !ApplyStoryGrants() ) {
                 SaveProfile( "story step 10: arrived at the caravan" );
+            }
+            if ( bPassengerSeated && !bSchoolInstructor ) {
+                passenger.unload(); // Todd gets out
+                bPassengerSeated = false;
             }
             hud.showGoal( "Home sweet home : Caravan" ); // [DATA] the step's own name
             OTDU_LOG_INFO( "FREERIDE: story step 9 -> 10 'Home sweet home : Caravan', the caravan is your home\n" );

@@ -595,6 +595,10 @@ void GMCinViewer::writeHandoff() {
         handoff.Position = request.SceneAtPosition;
         handoff.Yaw = request.SceneAtHeading;
     }
+    if ( !request.ReturnSpot.empty() ) {
+        handoff.bSet = true;
+        handoff.EntranceSpot = request.ReturnSpot;
+    }
     handoff.bStory = request.bStory;
     handoff.StartQuest = request.StartQuest;
     handoff.bCredits = request.bCredits;

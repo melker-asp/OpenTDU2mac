@@ -1575,6 +1575,27 @@ void GMShop::onCinematicEnd( const std::string &name ) {
         OTDU_LOG_INFO( "SHOP: end of C_EXPLAIN_FROG -> FREERIDE, story step 8 'Tuto FROG'\n" );
         SaveProfile( "story step 8" ); // only here: the car and the step go into the save together
         leaveToFreeRide( "story car bought" );
+        if ( !CmdLine::HasArg( "-noinstallfrog" ) ) {
+            // The drive begins with C_INSTALL_FROG of the dealer's exterior bank (0xade7f2, DAT_0102582c) [CODE]:
+            // the bought car, Jude, Todd. After the save, so a quit in the scene resumes with the lesson.
+            GetStoryHandoff() = StoryHandoff();
+            CinViewerRequest &request = GetCinViewerRequest();
+            request = CinViewerRequest();
+            request.Bank = "islands/ibiza/exterior/estol_b.bnk";
+            request.Cinematic = "C_INSTALL_FROG";
+            request.bFromStory = true;
+            request.Island = "ibiza";
+            request.ExteriorPrefix = "estol_b";
+            IntroCinematic::SpotRecord spot;
+            if ( IntroCinematic::ReadSpot( "ESTOL_B_1275I", spot ) ) {
+                request.PickX = spot.Position.x;
+                request.PickZ = spot.Position.z;
+            }
+            request.bPlayerCar = CinematicCar::DescFromDatabase( profile.DrivenCarId, request.Car );
+            request.CarActor = "PLAYER_CAR";
+            request.ReturnSpot = "ESTOL_B_1275I";
+            pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+        }
     }
 }
 
