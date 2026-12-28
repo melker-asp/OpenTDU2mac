@@ -1708,6 +1708,9 @@ void RenderDevice::destroyRenderTarget( RenderTarget *pTarget ) {
     if ( pTarget == nullptr ) {
         return;
     }
+    // The clear of a new target (clearNewColorImage) may still wait in the upload batch: a target dropped in the frame that
+    // made it left a destroyed image there, and MoltenVK crashed on the submit.
+    submitUploadBatch();
     vkDeviceWaitIdle( device );
     for ( uint32_t face = 0; face < 6; face++ ) {
         if ( pTarget->LayerFramebuffers[face] != VK_NULL_HANDLE ) {
