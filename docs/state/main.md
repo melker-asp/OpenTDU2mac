@@ -4,6 +4,30 @@ One directory, one repo, one agent at a time (`WORKSPACES.md`): **every agent
 appends its entry at the top of this file**, newest first, in the
 
 
+## Session 2026-12-28 (third), the round-two test and two fixes (`mac/spelbar`, fork melker-asp)
+
+Task: run all the tests of the second round on the Mac, fix what fails.
+
+### What changed
+- `intro_cinematic.cpp`, `gm_cin_viewer.cpp` - a story scene in a room loads the lamps of the room's own bank. The actors of
+  the school intros were black.
+- `map_screen.cpp` - the road network keeps the 93 dead ends and loops (docs/re/roads_spec.md). In CHA7A04A the opponents
+  drove off the quay; 17 races have gates on such roads.
+- `pause_menu.cpp` - a click on the Controls page counts where the pointer is now.
+
+### Verified (macOS, Apple M2)
+- All 232 races, run to win and to lose with warps: docs/re/race_inventory_mac.md. One race won by the test driver, against
+  the easiest opponents.
+- 30 min of free ride on Ibiza: 33.7 km, no crash, median 64 fps, 5 frames over 200 ms after the start (worst 627 ms).
+- Both school intros and the harbour race, by picture.
+
+### Ruled out
+- The test driver gets stuck at (11435, 16154): the island of a roundabout, the route goes through its middle. No fault of the game.
+
+### Not done / next
+- The warped races were not run again with the new road network; 9 of the 17 were started and their course checked.
+- The intro scenes of the championships, the map's filters, the mouse on the result pages.
+
 ## Session 2026-12-28 (second), the game reads the bigfiles (`mac/arkiv-i-motorn`, fork melker-asp)
 
 Task: let the game read the retail Steam archives directly, so no unpacked copy is needed.

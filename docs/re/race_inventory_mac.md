@@ -23,24 +23,23 @@ the same fields and is run the same way [INF].
 
 ## 2. What the runs showed [MEAS]
 
-The runs stopped on 2026-12-28 at 08:27, before all of them were made; the tables of section 5 say `not run` or `cut off` where
-an end is missing.
+All 232 were run twice on 2026-12-28, once to win and once to lose, and every run came to its end.
 
 | Island | Races | win run ended | loss run ended | neither |
 |---|---|---|---|---|
-| Ibiza | 78 | 60 | 76 | 2 |
-| Hawaii | 154 | 65 | 41 | 89 |
+| Ibiza | 78 | 78 | 78 | 0 |
+| Hawaii | 154 | 154 | 154 | 0 |
 
 - These are *warped* runs: the car is put before and behind each gate. They show that a race starts, counts its gates and gives
   its result, not that its road can be driven. In a loss run the clock starts at 1000 s and the opponents win at once.
-- No race that was tried failed to start. Every `cut off` but one had the same cause: a bump into traffic near a police car
-  opened the "Help: Chase Mode" pages in the middle of the race, and the world waits behind them. The code is changed since;
-  these races have not been run again. (CH1N8A4T: the run was stopped by hand.)
+- Every race starts. The first round was cut off where a bump into traffic near a police car opened the "Help: Chase Mode" pages in
+  the middle of the race; that is changed, and those races were run again.
 - `ended, log line broken`: another thread wrote into the line; the next race of the tour started, so this one ended.
-- CI1N8A6T has a target of 3279 s, so the loss run's 1000 s was still a win.
-- The warped runs were made with builds from before the last changes of the branch (the pursuit fix, the points table on a lost race).
+- CI1N8A6T and CH2N8A1T have targets of 3279 s and 3472 s, so the loss run's 1000 s was still a win.
+- The runs are from several builds, the last ones from `8340eaa`. All are from before the dead ends and loops came into
+  the road network (`da8b93c`, roads_spec.md), which moved the opponents' course in 8 races.
 
-Driven by the car itself (`-autorace`, no traffic, commit b484e23):
+Driven by the car itself (`-autorace`, no traffic; `8340eaa`, the last three rows `da8b93c`):
 
 | Race | Type | What happened |
 |---|---|---|
@@ -48,10 +47,11 @@ Driven by the car itself (`-autorace`, no traffic, commit b484e23):
 | CHA7A01T | time attack | all 10 gates, 173.9 s against a target of 148.1 s: "Too slow" |
 | CHA7B05R | eliminator | lap 1: Stuart Wintory out; lap 2: the player out at 136.8 s, "Beaten 7th of 8" |
 | CHC4B04A | speedtrap | 3 of 5 radars (119.6, 141.7, 27.3 km/h), then "Out of time" at 150 s; all seven opponents finished |
-| CHA7A04A | speedtrap | no radar: the car hits something near (23836, 24187) and stays stuck. Not explained; look at the place |
-| CHC4A05S | speed | earlier build: 733,527 of 1,075,185 points, "Not enough points" |
+| CHA7A04A | speedtrap | 2 of 3 radars (103.6, 7.2 km/h), then stuck in the middle of the road: "Out of time" at 130 s. Before the dead ends came into the road network: into the harbour, no radar |
+| CHC4A05S | speed | 476,579 of 1,075,185 points, stuck three times: "Not enough points" |
+| CHC4B01R | race | **won** with `-opponentdifficulty 0`: 174.25 s, 1st of 8, $2500, Next |
 
-No race has been *won* by a driven car. Seen in earlier builds of the branch: a loss and Retry starts the same race again; Restart and Quit race in
+At the real difficulty no race has been won by a driven car. Seen in earlier builds of the branch: a loss and Retry starts the same race again; Restart and Quit race in
 the pause menu; the championship's screen -> race -> result pages -> Next -> its screen with 1/6; and a save with 'Championship: Sant Antoni'
 done, loaded again by a new start of the game: `complete`, and 'Championship high: East Ibiza' `open`.
 
@@ -134,17 +134,17 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | championship | Championship high: West area | CHA7B06R | race | 10 | point to point | 7 | Passed 1st of 8 | ended, log line broken |
 | championship | Championship high: West area | CHA7B07T | time attack | 10 | target 156 s |  | Passed | Too slow |
 | championship | Championship: Sant Josep | CHB4A01R | race | 9 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
-| championship | Championship: Sant Josep | CHB4A02R | eliminator | 8 | 7 laps | 7 | cut off | Beaten 8th of 8 |
-| championship | Championship: Sant Josep | CHB4A03T | time attack | 13 | target 144 s |  | not run | Too slow |
-| championship | Championship: Sant Josep | CHB4A04T | time attack | 11 | target 151 s |  | not run | Too slow |
-| championship | Championship: Sant Josep | CHB4A05R | race | 13 | point to point | 7 | not run | Beaten 8th of 8 |
-| championship | Championship: Sant Josep | CHB4A06T | time attack | 18 | target 221 s |  | not run | Too slow |
-| championship | Championship high: East area | CHB4B01R | race | 7 | 3 laps | 7 | not run | Beaten 8th of 8 |
-| championship | Championship high: East area | CHB4B02T | time attack | 16 | target 192 s |  | not run | Too slow |
-| championship | Championship high: East area | CHB4B03T | time attack | 12 | target 165 s |  | not run | Too slow |
-| championship | Championship high: East area | CHB4B04T | time attack | 14 | target 193 s |  | not run | Too slow |
-| championship | Championship high: East area | CHB4B05T | time attack | 8 | target 100 s |  | not run | Too slow |
-| championship | Championship high: East area | CHB4B06R | race | 14 | point to point | 7 | not run | Beaten 8th of 8 |
+| championship | Championship: Sant Josep | CHB4A02R | eliminator | 8 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Sant Josep | CHB4A03T | time attack | 13 | target 144 s |  | Passed | Too slow |
+| championship | Championship: Sant Josep | CHB4A04T | time attack | 11 | target 151 s |  | Passed | Too slow |
+| championship | Championship: Sant Josep | CHB4A05R | race | 13 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Sant Josep | CHB4A06T | time attack | 18 | target 221 s |  | Passed | Too slow |
+| championship | Championship high: East area | CHB4B01R | race | 7 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East area | CHB4B02T | time attack | 16 | target 192 s |  | Passed | Too slow |
+| championship | Championship high: East area | CHB4B03T | time attack | 12 | target 165 s |  | Passed | Too slow |
+| championship | Championship high: East area | CHB4B04T | time attack | 14 | target 193 s |  | Passed | Too slow |
+| championship | Championship high: East area | CHB4B05T | time attack | 8 | target 100 s |  | Passed | Too slow |
+| championship | Championship high: East area | CHB4B06R | race | 14 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Sant Antoni | CHC4A01T | time attack | 5 | target 102 s |  | Passed | Too slow |
 | championship | Championship: Sant Antoni | CHC4A02R | race | 9 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Sant Antoni | CHC4A03R | race | 6 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
@@ -165,10 +165,10 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | championship | Championship: North coast | CHA6A06T | time attack | 13 | target 203 s |  | Passed | Too slow |
 | championship | Championship high: Santa Eulària | CHA6B01T | time attack | 13 | target 182 s |  | Passed | Too slow |
 | championship | Championship high: Santa Eulària | CHA6B02R | race | 13 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
-| championship | Championship high: Santa Eulària | CHA6B03R | eliminator | 11 | 7 laps | 7 | cut off | Beaten 8th of 8 |
-| championship | Championship high: Santa Eulària | CHA6B04A | speedtrap | 6 | 105 s | 7 | not run | Out of time |
-| championship | Championship high: Santa Eulària | CHA6B05S | speed | 1 | 1015119 points over 135 km/h in 70 s |  | not run | Not enough points |
-| championship | Championship high: Santa Eulària | CHA6B06R | race | 12 | point to point | 7 | not run | Beaten 8th of 8 |
+| championship | Championship high: Santa Eulària | CHA6B03R | eliminator | 11 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Santa Eulària | CHA6B04A | speedtrap | 6 | 105 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: Santa Eulària | CHA6B05S | speed | 1 | 1015119 points over 135 km/h in 70 s |  | Passed | Not enough points |
+| championship | Championship high: Santa Eulària | CHA6B06R | race | 12 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | licence | ? | RSA7T01 | time attack | 5 | target 26 s |  | Passed | Out of time |
 | licence | ? | RSA7T02 | time attack | 13 | target 43 s |  | Passed | Out of time |
 | licence | ? | RSA7T03 | time attack | 16 | target 57 s |  | Passed | Too slow |
@@ -179,9 +179,9 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | licence | ? | RSB4T01 | time attack | 5 | target 25 s |  | Passed | Out of time |
 | licence | ? | RSB4T02 | time attack | 6 | target 66 s |  | Passed | Out of time |
 | licence | ? | RSB4T03 | time attack | 16 | target 79 s |  | Passed | Too slow |
-| licence | ? | RSB4T04 | time attack | 10 | target 67 s |  | cut off | Too slow |
-| licence | ? | RSB4T05 | time attack | 9 | target 81 s |  | not run | cut off |
-| licence | ? | RSB4T06 | time attack | 8 | target 74 s |  | not run | not run |
+| licence | ? | RSB4T04 | time attack | 10 | target 67 s |  | Passed | Too slow |
+| licence | ? | RSB4T05 | time attack | 9 | target 81 s |  | Passed | Out of time |
+| licence | ? | RSB4T06 | time attack | 8 | target 74 s |  | Passed | Too slow |
 | cup | Cup : Ibiza area 1 | CI1N1B4R | race | 17 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | cup | Cup : Ibiza area 1 | CI1N2C4A | speedtrap | 6 | 160 s | 7 | Passed 1st of 8 | Out of time |
 | cup | Cup : Ibiza area 1 | CI1N3A7R | eliminator | 6 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
@@ -233,24 +233,24 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | licence | ? | RSA1T04 | time attack | 6 | target 74 s |  | Passed | Too slow |
 | licence | ? | RSA1T05 | time attack | 6 | target 40 s |  | Passed | Out of time |
 | licence | ? | RSA1T06 | time attack | 6 | target 42 s |  | ended, log line broken | Too slow |
-| licence | ? | RSA1T07 | time attack | 14 | target 80 s |  | Passed | cut off |
-| licence | ? | RSA1T08 | time attack | 5 | target 222 s |  | Passed | not run |
-| licence | ? | RSC3T01 | time attack | 10 | target 30 s |  | Passed | not run |
-| licence | ? | RSC3T02 | time attack | 6 | target 140 s |  | Passed | not run |
-| licence | ? | RSC3T03 | time attack | 17 | target 66 s |  | Passed | not run |
-| licence | ? | RSC3T04 | time attack | 9 | target 127 s |  | Passed | not run |
-| licence | ? | RSC3T05 | time attack | 7 | target 48 s |  | Passed | not run |
-| licence | ? | RSC3T06 | time attack | 8 | target 148 s |  | Passed | not run |
-| licence | ? | RSC3T07 | time attack | 20 | target 50 s |  | ended, log line broken | not run |
-| licence | ? | RSC3T08 | time attack | 17 | target 171 s |  | Passed | not run |
-| licence | ? | RSB3T01 | time attack | 15 | target 49 s |  | Passed | not run |
-| licence | ? | RSB3T02 | time attack | 11 | target 116 s |  | Passed | not run |
-| licence | ? | RSB3T03 | time attack | 12 | target 78 s |  | Passed | not run |
-| licence | ? | RSB3T04 | time attack | 13 | target 46 s |  | Passed | not run |
-| licence | ? | RSB3T05 | time attack | 16 | target 175 s |  | Passed | not run |
-| licence | ? | RSB3T06 | time attack | 11 | target 110 s |  | Passed | not run |
-| licence | ? | RSB3T07 | time attack | 8 | target 56 s |  | Passed | not run |
-| licence | ? | RSB3T08 | time attack | 25 | target 258 s |  | Passed | not run |
+| licence | ? | RSA1T07 | time attack | 14 | target 80 s |  | Passed | Out of time |
+| licence | ? | RSA1T08 | time attack | 5 | target 222 s |  | Passed | Too slow |
+| licence | ? | RSC3T01 | time attack | 10 | target 30 s |  | Passed | Out of time |
+| licence | ? | RSC3T02 | time attack | 6 | target 140 s |  | Passed | Too slow |
+| licence | ? | RSC3T03 | time attack | 17 | target 66 s |  | Passed | Out of time |
+| licence | ? | RSC3T04 | time attack | 9 | target 127 s |  | Passed | ended, log line broken |
+| licence | ? | RSC3T05 | time attack | 7 | target 48 s |  | Passed | Too slow |
+| licence | ? | RSC3T06 | time attack | 8 | target 148 s |  | Passed | Too slow |
+| licence | ? | RSC3T07 | time attack | 20 | target 50 s |  | Passed | Out of time |
+| licence | ? | RSC3T08 | time attack | 17 | target 171 s |  | Passed | Too slow |
+| licence | ? | RSB3T01 | time attack | 15 | target 49 s |  | Passed | Out of time |
+| licence | ? | RSB3T02 | time attack | 11 | target 116 s |  | Passed | Too slow |
+| licence | ? | RSB3T03 | time attack | 12 | target 78 s |  | Passed | Too slow |
+| licence | ? | RSB3T04 | time attack | 13 | target 46 s |  | Passed | Out of time |
+| licence | ? | RSB3T05 | time attack | 16 | target 175 s |  | Passed | Too slow |
+| licence | ? | RSB3T06 | time attack | 11 | target 110 s |  | Passed | Out of time |
+| licence | ? | RSB3T07 | time attack | 8 | target 56 s |  | Passed | Too slow |
+| licence | ? | RSB3T08 | time attack | 25 | target 258 s |  | Passed | Too slow |
 | championship | Championship: West Honolulu | CHC3A01R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: West Honolulu | CHC3A02R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: West Honolulu | CHC3A03R | eliminator | 5 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
@@ -259,94 +259,94 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | championship | Championship: West Honolulu | CHC3A06R | race | 8 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship high: Kaneohe bay | CHC3B01R | race | 7 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship high: Kaneohe bay | CHC3B02T | time attack | 7 | target 166 s |  | Passed | Too slow |
-| championship | Championship high: Kaneohe bay | CHC3B03R | eliminator | 8 | 7 laps | 7 | Passed 1st of 8 | cut off |
-| championship | Championship high: Kaneohe bay | CHC3B04T | time attack | 9 | target 146 s |  | Passed | not run |
-| championship | Championship high: Kaneohe bay | CHC3B05R | race | 9 | point to point | 7 | Passed 1st of 8 | not run |
-| championship | Championship high: Kaneohe bay | CHC3B06S | speed | 1 | 1013075 points over 130 km/h in 80 s |  | Passed | not run |
-| championship | Championship high: Kaneohe bay | CHC3B07A | speedtrap | 6 | 130 s | 7 | Passed 1st of 8 | not run |
-| championship | Championship: North shore | CHA5A01R | race | 10 | point to point | 7 | not run | not run |
-| championship | Championship: North shore | CHA5A02S | speed | 1 | 710251 points over 120 km/h in 60 s |  | not run | not run |
-| championship | Championship: North shore | CHA5A03A | speedtrap | 6 | 170 s | 7 | not run | not run |
-| championship | Championship: North shore | CHA5A04R | race | 6 | 3 laps | 7 | not run | not run |
-| championship | Championship: North shore | CHA5A05R | race | 7 | point to point | 7 | not run | not run |
-| championship | Championship: North shore | CHA5A07T | time attack | 8 | target 135 s |  | not run | not run |
-| championship | Championship high: West shore | CHA5B01R | race | 9 | 3 laps | 7 | not run | not run |
-| championship | Championship high: West shore | CHA5B02T | time attack | 15 | target 170 s |  | not run | not run |
-| championship | Championship high: West shore | CHA5B03R | race | 11 | point to point | 7 | not run | not run |
-| championship | Championship high: West shore | CHA5B04A | speedtrap | 7 | 190 s | 7 | not run | not run |
-| championship | Championship high: West shore | CHA5B05R | race | 8 | 2 laps | 7 | not run | not run |
-| championship | Championship high: West shore | CHA5B06R | eliminator | 5 | 7 laps | 7 | not run | not run |
-| championship | Championship high: West shore | CHA5B07R | race | 8 | point to point | 7 | not run | not run |
+| championship | Championship high: Kaneohe bay | CHC3B03R | eliminator | 8 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Kaneohe bay | CHC3B04T | time attack | 9 | target 146 s |  | Passed | Too slow |
+| championship | Championship high: Kaneohe bay | CHC3B05R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Kaneohe bay | CHC3B06S | speed | 1 | 1013075 points over 130 km/h in 80 s |  | Passed | Not enough points |
+| championship | Championship high: Kaneohe bay | CHC3B07A | speedtrap | 6 | 130 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship: North shore | CHA5A01R | race | 10 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North shore | CHA5A02S | speed | 1 | 710251 points over 120 km/h in 60 s |  | Passed | Not enough points |
+| championship | Championship: North shore | CHA5A03A | speedtrap | 6 | 170 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship: North shore | CHA5A04R | race | 6 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North shore | CHA5A05R | race | 7 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North shore | CHA5A07T | time attack | 8 | target 135 s |  | Passed | Too slow |
+| championship | Championship high: West shore | CHA5B01R | race | 9 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: West shore | CHA5B02T | time attack | 15 | target 170 s |  | Passed | Too slow |
+| championship | Championship high: West shore | CHA5B03R | race | 11 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: West shore | CHA5B04A | speedtrap | 7 | 190 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: West shore | CHA5B05R | race | 8 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: West shore | CHA5B06R | eliminator | 5 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: West shore | CHA5B07R | race | 8 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Wild lands | CHB3A01R | race | 10 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Wild lands | CHB3A02T | time attack | 14 | target 106 s |  | Passed | Too slow |
 | championship | Championship: Wild lands | CHB3A03R | race | 16 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Wild lands | CHB3A04R | eliminator | 11 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | championship | Championship: Wild lands | CHB3A05T | time attack | 14 | target 143 s |  | Passed | Too slow |
-| championship | Championship: Wild lands | CHB3A06R | eliminator | 8 | 7 laps | 7 | cut off | cut off |
-| championship | Championship high: Central Oahu | CHB3B01R | race | 12 | 2 laps | 7 | not run | not run |
-| championship | Championship high: Central Oahu | CHB3B02T | time attack | 18 | target 195 s |  | not run | not run |
-| championship | Championship high: Central Oahu | CHB3B03R | eliminator | 9 | 7 laps | 7 | not run | not run |
-| championship | Championship high: Central Oahu | CHB3B04R | race | 15 | point to point | 7 | not run | not run |
-| championship | Championship high: Central Oahu | CHB3B05T | time attack | 22 | target 200 s |  | not run | not run |
-| championship | Championship: Kahuku | CHA4A01T | time attack | 8 | target 155 s |  | not run | not run |
-| championship | Championship: Kahuku | CHA4A02R | race | 6 | point to point | 7 | not run | not run |
-| championship | Championship: Kahuku | CHA4A05R | race | 9 | point to point | 7 | not run | not run |
-| championship | Championship: Kahuku | CHA4A06A | speedtrap | 6 | 150 s | 7 | not run | not run |
-| championship | Championship: Kahuku | CHA4A07R | race | 7 | 4 laps | 7 | not run | not run |
-| championship | Championship: Kahuku | CHA4A03R | eliminator | 4 | 7 laps | 7 | not run | not run |
-| championship | Championship: Kahuku | CHA4A08S | speed | 1 | 2190517 points over 120 km/h in 90 s |  | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B01R | race | 10 | 2 laps | 7 | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B02T | time attack | 8 | target 135 s |  | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B03S | speed | 1 | 1686929 points over 130 km/h in 100 s |  | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B04R | race | 7 | 3 laps | 7 | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B05T | time attack | 8 | target 100 s |  | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B06R | race | 8 | point to point | 7 | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B07A | speedtrap | 5 | 95 s | 7 | not run | not run |
-| championship | Championship high: Pearl Harbor | CHA4B08R | eliminator | 6 | 7 laps | 7 | not run | not run |
-| championship | Championship: North Honolulu | CHA3A01R | race | 5 | 3 laps | 7 | not run | not run |
-| championship | Championship: North Honolulu | CHA3A02T | time attack | 14 | target 153 s |  | not run | not run |
-| championship | Championship: North Honolulu | CHA3A03T | time attack | 5 | target 115 s |  | not run | not run |
-| championship | Championship: North Honolulu | CHA3A04R | race | 15 | point to point | 7 | not run | not run |
-| championship | Championship: North Honolulu | CHA3A05R | eliminator | 6 | 7 laps | 7 | not run | not run |
-| championship | Championship: North Honolulu | CHA3A06S | speed | 1 | 2350447 points over 140 km/h in 80 s |  | not run | not run |
-| championship | Championship: North Honolulu | CHA3A07A | speedtrap | 7 | 90 s | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B01R | race | 6 | point to point | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B02R | race | 6 | point to point | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B03R | race | 7 | 2 laps | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B06T | time attack | 10 | target 167 s |  | not run | not run |
-| championship | Championship high: North Oahu | CHA3B05R | race | 6 | 3 laps | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B04A | speedtrap | 7 | 175 s | 7 | not run | not run |
-| championship | Championship high: North Oahu | CHA3B07S | speed | 1 | 1400284 points over 130 km/h in 70 s |  | not run | not run |
-| championship | Championship: East shore | CHA2A01T | time attack | 9 | target 119 s |  | not run | not run |
-| championship | Championship: East shore | CHA2A02R | race | 9 | 2 laps | 7 | not run | not run |
-| championship | Championship: East shore | CHA2A03R | eliminator | 5 | 7 laps | 7 | not run | not run |
-| championship | Championship: East shore | CHA2A05R | race | 9 | point to point | 7 | not run | not run |
-| championship | Championship: East shore | CHA2A06T | time attack | 6 | target 108 s |  | not run | not run |
-| championship | Championship: East shore | CHA2A04A | speedtrap | 7 | 170 s | 7 | not run | not run |
-| championship | Championship: East shore | CHA2A07S | speed | 1 | 1250998 points over 140 km/h in 60 s |  | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B01A | speedtrap | 6 | 140 s | 7 | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B02R | race | 8 | point to point | 7 | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B03R | eliminator | 6 | 7 laps | 7 | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B04T | time attack | 12 | target 167 s |  | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B05R | race | 6 | 3 laps | 7 | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B06R | race | 9 | point to point | 7 | not run | not run |
-| championship | Championship high: Honolulu center | CHA2B07R | race | 8 | point to point | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A01T | time attack | 8 | target 98 s |  | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A02R | race | 6 | 3 laps | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A03R | race | 10 | point to point | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A04R | race | 9 | point to point | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A05T | time attack | 7 | target 114 s |  | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A06A | speedtrap | 7 | 150 s | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A08R | race | 9 | 3 laps | 7 | not run | not run |
-| championship | Championship: Kawaihoa point | CHA1A07S | speed | 1 | 1315799 points over 150 km/h in 80 s |  | not run | not run |
-| championship | Championship high: East Oahu | CHA1B01R | eliminator | 5 | 7 laps | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B03R | race | 13 | point to point | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B04R | race | 10 | 3 laps | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B07R | race | 11 | point to point | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B08T | time attack | 8 | target 210 s |  | not run | not run |
-| championship | Championship high: East Oahu | CHA1B09R | race | 14 | point to point | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B05A | speedtrap | 6 | 140 s | 7 | not run | not run |
-| championship | Championship high: East Oahu | CHA1B06S | speed | 1 | 1400911 points over 140 km/h in 70 s |  | not run | not run |
+| championship | Championship: Wild lands | CHB3A06R | eliminator | 8 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Central Oahu | CHB3B01R | race | 12 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Central Oahu | CHB3B02T | time attack | 18 | target 195 s |  | Passed | Too slow |
+| championship | Championship high: Central Oahu | CHB3B03R | eliminator | 9 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Central Oahu | CHB3B04R | race | 15 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Central Oahu | CHB3B05T | time attack | 22 | target 200 s |  | Passed | Too slow |
+| championship | Championship: Kahuku | CHA4A01T | time attack | 8 | target 155 s |  | Passed | Too slow |
+| championship | Championship: Kahuku | CHA4A02R | race | 6 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kahuku | CHA4A05R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kahuku | CHA4A06A | speedtrap | 6 | 150 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship: Kahuku | CHA4A07R | race | 7 | 4 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kahuku | CHA4A03R | eliminator | 4 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kahuku | CHA4A08S | speed | 1 | 2190517 points over 120 km/h in 90 s |  | Passed | Not enough points |
+| championship | Championship high: Pearl Harbor | CHA4B01R | race | 10 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Pearl Harbor | CHA4B02T | time attack | 8 | target 135 s |  | Passed | Too slow |
+| championship | Championship high: Pearl Harbor | CHA4B03S | speed | 1 | 1686929 points over 130 km/h in 100 s |  | Passed | Not enough points |
+| championship | Championship high: Pearl Harbor | CHA4B04R | race | 7 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Pearl Harbor | CHA4B05T | time attack | 8 | target 100 s |  | Passed | Too slow |
+| championship | Championship high: Pearl Harbor | CHA4B06R | race | 8 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Pearl Harbor | CHA4B07A | speedtrap | 5 | 95 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: Pearl Harbor | CHA4B08R | eliminator | 6 | 7 laps | 7 | ended, log line broken | Beaten 8th of 8 |
+| championship | Championship: North Honolulu | CHA3A01R | race | 5 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North Honolulu | CHA3A02T | time attack | 14 | target 153 s |  | Passed | Too slow |
+| championship | Championship: North Honolulu | CHA3A03T | time attack | 5 | target 115 s |  | Passed | Too slow |
+| championship | Championship: North Honolulu | CHA3A04R | race | 15 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North Honolulu | CHA3A05R | eliminator | 6 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: North Honolulu | CHA3A06S | speed | 1 | 2350447 points over 140 km/h in 80 s |  | Passed | Not enough points |
+| championship | Championship: North Honolulu | CHA3A07A | speedtrap | 7 | 90 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: North Oahu | CHA3B01R | race | 6 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: North Oahu | CHA3B02R | race | 6 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: North Oahu | CHA3B03R | race | 7 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: North Oahu | CHA3B06T | time attack | 10 | target 167 s |  | Passed | Too slow |
+| championship | Championship high: North Oahu | CHA3B05R | race | 6 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: North Oahu | CHA3B04A | speedtrap | 7 | 175 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: North Oahu | CHA3B07S | speed | 1 | 1400284 points over 130 km/h in 70 s |  | Passed | Not enough points |
+| championship | Championship: East shore | CHA2A01T | time attack | 9 | target 119 s |  | Passed | Too slow |
+| championship | Championship: East shore | CHA2A02R | race | 9 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: East shore | CHA2A03R | eliminator | 5 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: East shore | CHA2A05R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: East shore | CHA2A06T | time attack | 6 | target 108 s |  | Passed | Too slow |
+| championship | Championship: East shore | CHA2A04A | speedtrap | 7 | 170 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship: East shore | CHA2A07S | speed | 1 | 1250998 points over 140 km/h in 60 s |  | Passed | Not enough points |
+| championship | Championship high: Honolulu center | CHA2B01A | speedtrap | 6 | 140 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship high: Honolulu center | CHA2B02R | race | 8 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Honolulu center | CHA2B03R | eliminator | 6 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Honolulu center | CHA2B04T | time attack | 12 | target 167 s |  | Passed | Too slow |
+| championship | Championship high: Honolulu center | CHA2B05R | race | 6 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Honolulu center | CHA2B06R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: Honolulu center | CHA2B07R | race | 8 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kawaihoa point | CHA1A01T | time attack | 8 | target 98 s |  | Passed | Too slow |
+| championship | Championship: Kawaihoa point | CHA1A02R | race | 6 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kawaihoa point | CHA1A03R | race | 10 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kawaihoa point | CHA1A04R | race | 9 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kawaihoa point | CHA1A05T | time attack | 7 | target 114 s |  | Passed | Too slow |
+| championship | Championship: Kawaihoa point | CHA1A06A | speedtrap | 7 | 150 s | 7 | Passed 1st of 8 | Out of time |
+| championship | Championship: Kawaihoa point | CHA1A08R | race | 9 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship: Kawaihoa point | CHA1A07S | speed | 1 | 1315799 points over 150 km/h in 80 s |  | Passed | Not enough points |
+| championship | Championship high: East Oahu | CHA1B01R | eliminator | 5 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East Oahu | CHA1B03R | race | 13 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East Oahu | CHA1B04R | race | 10 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East Oahu | CHA1B07R | race | 11 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East Oahu | CHA1B08T | time attack | 8 | target 210 s |  | Passed | Too slow |
+| championship | Championship high: East Oahu | CHA1B09R | race | 14 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| championship | Championship high: East Oahu | CHA1B05A | speedtrap | 6 | 140 s | 7 | Passed [WARN] havok_collision.cpp:531: Havok: packfile magic not found | Out of time |
+| championship | Championship high: East Oahu | CHA1B06S | speed | 1 | 1400911 points over 140 km/h in 70 s |  | Passed | Not enough points |
 | cup | Cup : Hawaii area 1 | CH1N1A5T | time attack | 9 | target 139 s |  | Passed | Too slow |
 | cup | Cup : Hawaii area 1 | CH1N2B3R | race | 15 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | cup | Cup : Hawaii area 1 | CH1N3A5A | speedtrap | 6 | 160 s | 7 | Passed 1st of 8 | Out of time |
@@ -354,18 +354,18 @@ In a race the pause menu shows the movie's own race list: Resume, Restart, Quit 
 | cup | Cup : Hawaii area 1 | CH1N5A5S | speed | 1 | 1138277 points over 130 km/h in 90 s |  | Passed | Not enough points |
 | cup | Cup : Hawaii area 1 | CH1N6A4R | race | 14 | point to point | 7 | Passed 1st of 8 | Beaten 8th of 8 |
 | cup | Cup : Hawaii area 1 | CH1N7A4R | race | 8 | 3 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
-| cup | Cup : Hawaii area 1 | CH1N8A4T | time attack | 10 | target 154 s |  | Passed | cut off |
-| cup | Cup : Hawaii area 2 | CH2N1C3R | race | 7 | 2 laps | 7 | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N2A3R | eliminator | 6 | 7 laps | 7 | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N3A3A | speedtrap | 7 | 160 s | 7 | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N4C3T | time attack | 12 | target 287 s |  | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N5A2R | race | 8 | 2 laps | 7 | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N6A2S | speed | 1 | 1710013 points over 160 km/h in 80 s |  | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N7A1T | time attack | 7 | target 143 s |  | not run | not run |
-| cup | Cup : Hawaii area 2 | CH2N8A1T | time attack | 50 | target 3472 s |  | not run | not run |
-| duel | DUELA5A | DUELA5A | race | 10 | 2 laps | 1 | not run | not run |
-| duel | DUELA2A | DUELA2A | race | 6 | point to point | 1 | not run | not run |
-| duel | DUELB3A | DUELB3A | race | 8 | 3 laps | 1 | not run | not run |
+| cup | Cup : Hawaii area 1 | CH1N8A4T | time attack | 10 | target 154 s |  | Passed | Too slow |
+| cup | Cup : Hawaii area 2 | CH2N1C3R | race | 7 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| cup | Cup : Hawaii area 2 | CH2N2A3R | eliminator | 6 | 7 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| cup | Cup : Hawaii area 2 | CH2N3A3A | speedtrap | 7 | 160 s | 7 | Passed 1st of 8 | Out of time |
+| cup | Cup : Hawaii area 2 | CH2N4C3T | time attack | 12 | target 287 s |  | Passed | Too slow |
+| cup | Cup : Hawaii area 2 | CH2N5A2R | race | 8 | 2 laps | 7 | Passed 1st of 8 | Beaten 8th of 8 |
+| cup | Cup : Hawaii area 2 | CH2N6A2S | speed | 1 | 1710013 points over 160 km/h in 80 s |  | Passed | Not enough points |
+| cup | Cup : Hawaii area 2 | CH2N7A1T | time attack | 7 | target 143 s |  | Passed | Too slow |
+| cup | Cup : Hawaii area 2 | CH2N8A1T | time attack | 50 | target 3472 s |  | Passed | Passed |
+| duel | DUELA5A | DUELA5A | race | 10 | 2 laps | 1 | Passed 1st of 2 | Beaten 2nd of 2 |
+| duel | DUELA2A | DUELA2A | race | 6 | point to point | 1 | Passed 1st of 2 | Beaten 2nd of 2 |
+| duel | DUELB3A | DUELB3A | race | 8 | 3 laps | 1 | Passed 1st of 2 | Beaten 2nd of 2 |
 
 ## 6. Test commands
 
