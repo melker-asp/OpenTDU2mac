@@ -403,22 +403,9 @@ bool TestDriveGameInstance::initialize() {
     // is reachable and the story's own grants (the caravan at 10) apply.
     if ( CmdLine::HasArg( "-storystep" ) ) {
         const int32_t step = CmdLine::GetArgInt( "-storystep", 0 );
-        static const eGameMode kStepModes[] = {
-            eGameMode::GM_AvatarChoice, eGameMode::GM_FirstWalkMode, eGameMode::GM_FreeRide, eGameMode::GM_Cine,
-            eGameMode::GM_FreeRide,     eGameMode::GM_Cine,         eGameMode::GM_Cine,     eGameMode::GM_Shop,
-            eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide, eGameMode::GM_FreeRide,
-            eGameMode::GM_FreeRide,     eGameMode::GM_Cine };
-        // 13 "Igloo First Intro" = CINE kind 0x2b (isl_igloo.bnk at the Hawai
-        // spot EPH_L0A_1276, gm_cine.cpp) [INF: the step name + the kind table
-        // entry; the step's enter case is encrypted].
-        static const int32_t kStepCineKinds[] = { 0, 0, 0, 1, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0x2b };
         if ( step >= 0 && step < 14 ) {
-            firstGameMode = kStepModes[step];
+            firstGameMode = BeginStoryStep( step );
             GetPlayerProfile().StoryStep = step;
-            if ( kStepCineKinds[step] != 0 ) {
-                GetCineRequest().Kind = kStepCineKinds[step];
-                GetCineRequest().bStoryCallback = true;
-            }
             if ( step >= 9 && step <= 12 ) {
                 // The step's own name from the retail table, so a run says what
                 // it is testing; 12/13 are the Hawai steps (pass -island hawai).
@@ -438,6 +425,25 @@ bool TestDriveGameInstance::initialize() {
     }
     setNextGameMode( firstGameMode );
     return true;
+}
+
+eGameMode TestDriveGameInstance::BeginStoryStep( int32_t step ) {
+    static const eGameMode kStepModes[] = {
+        eGameMode::GM_AvatarChoice, eGameMode::GM_FirstWalkMode, eGameMode::GM_FreeRide, eGameMode::GM_Cine,
+        eGameMode::GM_FreeRide,     eGameMode::GM_Cine,         eGameMode::GM_Cine,     eGameMode::GM_Shop,
+        eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide, eGameMode::GM_FreeRide,
+        eGameMode::GM_FreeRide,     eGameMode::GM_Cine };
+    // 13 "Igloo First Intro" = CINE kind 0x2b (isl_igloo.bnk at the Hawai
+    // spot EPH_L0A_1276, gm_cine.cpp) [CODE].
+    static const int32_t kStepCineKinds[] = { 0, 0, 0, 1, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0x2b };
+    if ( step < 0 || step >= 14 ) {
+        return eGameMode::GM_FreeRide;
+    }
+    if ( kStepCineKinds[step] != 0 ) {
+        GetCineRequest().Kind = kStepCineKinds[step];
+        GetCineRequest().bStoryCallback = true;
+    }
+    return kStepModes[step];
 }
 
 void TestDriveGameInstance::terminate() {
