@@ -44,6 +44,7 @@
 #include "world/eden_world.h"
 
 #include "imgui.h"
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_timer.h>
 #include "physics/vehicle_collision.h"
@@ -7777,7 +7778,7 @@ void GMFreeRide::tick( float deltaTime ) {
             // right button held) and "Zoom" (wheel) around the car [DATA: the
             // movie's help bar names both; the controls are INF].
             float orbitX = gpInput->getRightStickX(), orbitY = gpInput->getRightStickY();
-            if ( gpInput->isMouseButtonDown( 1 ) ) {
+            if ( gpInput->isMouseButtonDown( SDL_BUTTON_RIGHT ) ) {
                 orbitX += gpInput->getMouseDeltaX() * 0.25f;
                 orbitY += gpInput->getMouseDeltaY() * 0.25f;
             }
