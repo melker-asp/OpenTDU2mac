@@ -26,6 +26,7 @@ constexpr float kCirrusBandTop = 10200.0f;
 // Shared with volclouds*.frag: the march clamps its distances to this, the
 // hit distance travels packed (0..1) and the composite unpacks it.
 constexpr float kMaxMarchDistance = 60000.0f;
+constexpr int32_t kDefaultMarchSteps = 56;
 
 // ---------------------------------------------------------------- noise ---
 
@@ -216,8 +217,12 @@ bool EdenClouds::initialize( RenderDevice &device ) {
     if ( pLayerParams == nullptr ) {
         // The march push block is at the 128-byte cap, so the TDUSC opt-outs
         // ride in as a 1x1 float texture (volclouds.frag reads uLayerParams.r
-        // as the second-layer amplitude).
-        const float layerParams[4] = { CmdLine::HasArg( "-nosecondlayer" ) ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f };
+        // as the second-layer amplitude, .g / .b as the march steps through the
+        // deck and the second layer). -cloudsteps <n>: the deck's steps, the
+        // second layer keeps its 2 : 7 share.
+        const int32_t steps = Clamp( CmdLine::GetArgInt( "-cloudsteps", kDefaultMarchSteps ), 8, 128 );
+        const float layerParams[4] = { CmdLine::HasArg( "-nosecondlayer" ) ? 0.0f : 1.0f, static_cast<float>( steps ),
+                                       static_cast<float>( Max( 4, steps * 2 / 7 ) ), 0.0f };
         const void *pData = layerParams;
         const uint32_t size = sizeof( layerParams );
         pLayerParams = pDevice->createTexture( VK_IMAGE_VIEW_TYPE_2D, 1, 1, 1, 1, 1,
@@ -417,7 +422,7 @@ void EdenClouds::marchAndAccumulate( RenderDevice &device, const Params &params 
     };
     GPUTexture *pMarchTextures[3] = { pBaseNoise, pDetailNoise, pLayerParams };
     device.beginGpuPass( "clouds" );
-    device.beginRenderTarget( pMarchTarget, false );
+    device.beginRenderTarget( pMarchTarget, true ); // every pixel is written: nothing to load
     // The 3D noise tiles are seamless: sample them wrapped (the default clamp
     // would flatten everything beyond half a tile).
     fullscreen.draw( device, kSPIRV_volclouds_frag, sizeof( kSPIRV_volclouds_frag ), pMarchTextures, 3, push,
@@ -447,7 +452,7 @@ void EdenClouds::marchAndAccumulate( RenderDevice &device, const Params &params 
         prevUp.x, prevUp.y, prevUp.z, bShowMarchAlpha ? 1.0f : 0.0f,
         prevFwd.x, prevFwd.y, prevFwd.z, 0.0f,
     };
-    device.beginRenderTarget( pHistory[writeIndex], false );
+    device.beginRenderTarget( pHistory[writeIndex], true );
     fullscreen.draw( device, kSPIRV_volclouds_accum_frag, sizeof( kSPIRV_volclouds_accum_frag ), pAccumTextures, 2,
                      accumPush, sizeof( accumPush ), eBlendMode::BM_Opaque, eSamplerFilter::SF_Linear );
     device.endRenderTarget();

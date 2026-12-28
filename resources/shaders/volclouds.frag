@@ -18,7 +18,8 @@
 // TDUSC's Mie Anisotropy 0.8. The template's Rainy Cloud coupling is the
 // darkness scalar pulling the second layer into the storm deck. The two
 // opt-outs ride in through uLayerParams (the push-constant block is at the
-// 128-byte cap): a 1x1 RGBA32F texture filled once by EdenClouds::initialize.
+// 128-byte cap): a 1x1 RGBA32F texture filled once by EdenClouds::initialize
+// (r = second layer amplitude, g / b = steps through the deck / second layer).
 //
 // Output: premultiplied colour; the alpha channel carries
 // packHalf2x16(alpha, hitDistance / kMaxDistance) for the accumulate pass
@@ -71,19 +72,43 @@ vec2 slabRange( float base, float top, vec3 dir ) {
     return vec2( 0.0, -1.0 );
 }
 
+// The factors are evaluated cheapest rejection first (the product is zero as
+// soon as one of them is): most samples are clear air and end after the cell
+// gate, one fetch instead of four. Same result as evaluating all of them.
+// textureLod: the noise has one mip, and implicit derivatives are undefined
+// after a branch.
 float density( vec3 p, bool bDetail ) {
     const float h = heightFraction( p.y );
+    // Rounded bases; each cloud's own top rounds off below the slab top.
+    float profile = smoothstep( 0.0, 0.08, h );
+    if ( profile <= 0.0 || h >= 1.0 ) {
+        return 0.0;
+    }
     const vec3 q = ( p + vec3( pc.SunColor.w, 0.0, pc.Ambient.w ) ) / kShapeScale;
+    // Convection-cell gate: a 2D slice of the detail texture's freq-2
+    // inverted Worley at a 4200 m tile -> ~2.1 km cells, dense at a cell
+    // centre, zero towards the borders. This is what keeps the deck in
+    // separate cumulus instead of gathered sheets: the base Perlin-Worley
+    // field is shaped like ridges between its Worley cells (the
+    // GenerateBaseVolume remap dips at the cell centres), so left alone its
+    // highs always connect. One cloud per cell now, positions and interior
+    // shape still from the base noise and the cluster map. Fades out for
+    // storms - an overcast deck is not cellular.
+    const float storm = smoothstep( 0.55, 0.85, pc.Right.w );
+    float gate = 1.0;
+    if ( storm < 1.0 ) {
+        const float cell = textureLod( uDetail, vec3( q.xz * ( kShapeScale / kDetailScale ) * 0.05, 0.37 ), 0.0 ).r;
+        gate = mix( smoothstep( 0.30, 0.62, cell ), 1.0, storm );
+        if ( gate <= 0.0 ) {
+            return 0.0;
+        }
+    }
     // Low-frequency maps (the same noise volume, a large-scale slice): where
     // the clouds cluster (cmap) and how tall each one grows (tmap). A flat
     // base with a per-cloud top is what makes a fair-weather cumulus field
     // read as separate puffy clouds with blue sky between, instead of one lid.
-    const float cmap = texture( uBase, vec3( q.xz * 0.23, 0.37 ) ).r;
-    const float tmap = texture( uBase, vec3( q.zx * 0.41 + 0.5, 0.81 ) ).r;
-    const float topH = mix( 0.30, 1.0, smoothstep( 0.15, 0.85, tmap ) );
-    // Rounded bases; each cloud's own top rounds off below the slab top.
-    const float profile = smoothstep( 0.0, 0.08, h ) * ( 1.0 - smoothstep( topH * 0.55, topH, h ) );
-    float d = texture( uBase, q ).r;
+    const float cmap = textureLod( uBase, vec3( q.xz * 0.23, 0.37 ), 0.0 ).r;
+    float d = textureLod( uBase, q, 0.0 ).r;
     // Clusters: the cluster map is sharpened so the deck splits into distinct
     // cloudy regions with clean gaps between, and it is applied
     // asymmetrically: below its mid it carves hard (stray single puffs in the
@@ -97,22 +122,15 @@ float density( vec3 p, bool bDetail ) {
     // Coverage: the threshold is a measured quantile of the base-noise field
     // (EdenClouds::thresholdForCoverage, pushed in pc.Fog.w).
     const float threshold = pc.Fog.w;
-    d = clamp( ( d - threshold ) / mix( 0.16, 0.22, pc.Right.w ), 0.0, 1.0 ) * profile;
-    // Convection-cell gate: a 2D slice of the detail texture's freq-2
-    // inverted Worley at a 4200 m tile -> ~2.1 km cells, dense at a cell
-    // centre, zero towards the borders. This is what keeps the deck in
-    // separate cumulus instead of gathered sheets: the base Perlin-Worley
-    // field is shaped like ridges between its Worley cells (the
-    // GenerateBaseVolume remap dips at the cell centres), so left alone its
-    // highs always connect. One cloud per cell now, positions and interior
-    // shape still from the base noise and the cluster map. Fades out for
-    // storms - an overcast deck is not cellular.
-    const float cell = texture( uDetail, vec3( q.xz * ( kShapeScale / kDetailScale ) * 0.05, 0.37 ) ).r;
-    const float gate = smoothstep( 0.30, 0.62, cell );
-    const float storm = smoothstep( 0.55, 0.85, pc.Right.w );
-    d *= mix( gate, 1.0, storm );
+    if ( d <= threshold ) {
+        return 0.0;
+    }
+    const float tmap = textureLod( uBase, vec3( q.zx * 0.41 + 0.5, 0.81 ), 0.0 ).r;
+    const float topH = mix( 0.30, 1.0, smoothstep( 0.15, 0.85, tmap ) );
+    profile *= 1.0 - smoothstep( topH * 0.55, topH, h );
+    d = clamp( ( d - threshold ) / mix( 0.16, 0.22, pc.Right.w ), 0.0, 1.0 ) * profile * gate;
     if ( bDetail && d > 0.0 ) {
-        const vec4 w4 = texture( uDetail, q * ( kShapeScale / kDetailScale ) );
+        const vec4 w4 = textureLod( uDetail, q * ( kShapeScale / kDetailScale ), 0.0 );
         const float w = dot( w4, vec4( 0.50, 0.28, 0.14, 0.08 ) );
         // Erode the edges hard: cauliflower billows, wispy at the base.
         d = clamp( d - ( 1.0 - w ) * 0.42 * mix( 1.0, 0.55, h ), 0.0, 1.0 );
@@ -129,33 +147,44 @@ float densityLayer2( vec3 p, bool bDetail ) {
     const float base2 = pc.Fwd.w + kLayer2Above;
     const float top2 = base2 + kLayer2Thick;
     const float h = clamp( ( p.y - base2 ) / ( top2 - base2 ), 0.0, 1.0 );
-    const vec3 q = ( p + vec3( pc.SunColor.w, 0.0, pc.Ambient.w ) ) / kLayer2Shape;
-    const float cmap = texture( uBase, vec3( q.xz * 0.23, 0.37 ) ).r;
     // Broken deck: soft rounded band, denser in the middle of the slab.
     const float profile = smoothstep( 0.0, 0.30, h ) * ( 1.0 - smoothstep( 0.55, 1.0, h ) );
-    float d = texture( uBase, q ).r;
+    if ( profile <= 0.0 ) {
+        return 0.0;
+    }
+    const vec3 q = ( p + vec3( pc.SunColor.w, 0.0, pc.Ambient.w ) ) / kLayer2Shape;
+    const float cmap = textureLod( uBase, vec3( q.xz * 0.23, 0.37 ), 0.0 ).r;
+    float d = textureLod( uBase, q, 0.0 ).r;
     const float cluster = ( smoothstep( 0.25, 0.85, cmap ) - 0.5 ) * 0.5;
     d += cluster;
     const float threshold2 = min( pc.Fog.w + kLayer2Thresh, 0.95 );
+    if ( d <= threshold2 ) {
+        return 0.0;
+    }
     d = clamp( ( d - threshold2 ) / 0.18, 0.0, 1.0 ) * profile;
     if ( bDetail && d > 0.0 ) {
-        const vec4 w4 = texture( uDetail, q * ( kLayer2Shape / kDetailScale ) );
+        const vec4 w4 = textureLod( uDetail, q * ( kLayer2Shape / kDetailScale ), 0.0 );
         const float w = dot( w4, vec4( 0.50, 0.28, 0.14, 0.08 ) );
         d = clamp( d - ( 1.0 - w ) * 0.24, 0.0, 1.0 );
     }
-    return d * texture( uLayerParams, vec2( 0.5 ) ).r * mix( 1.0, 1.4, pc.ToSun.w );
+    return d * texelFetch( uLayerParams, ivec2( 0 ), 0 ).r * mix( 1.0, 1.4, pc.ToSun.w );
 }
 
 // Optical depth towards the sun: six taps with a growing step, ~1.4 km reach.
 // The detail erosion only runs on the first taps (cost). A tap above the
 // second slab samples the second layer's density.
-float lightMarch( vec3 p ) {
+// `full`: the depth past which every scatter octave of marchSegment sits on
+// its 0.10 floor, so further taps cannot change the light any more.
+float lightMarch( vec3 p, float full ) {
     float sum = 0.0;
     float step = 28.0;
     for ( int s = 0; s < 6; s++ ) {
         const vec3 q = p + pc.ToSun.xyz * step;
         const float d = q.y >= pc.Fwd.w + kLayer2Above ? densityLayer2( q, s < 2 ) : density( q, s < 2 );
         sum += d * step;
+        if ( sum >= full ) {
+            break;
+        }
         step *= 1.9;
     }
     return sum;
@@ -190,7 +219,7 @@ void marchSegment( vec3 dir, float tNear, float tFar, int steps, float seed, boo
             // Two multi-scatter octaves: the first is the single scatter with
             // a powder darkening, the second fakes the light that bounces
             // into the cloud interior (Schneider's fit).
-            const float lightDepth = lightMarch( p );
+            const float lightDepth = lightMarch( p, 6.91 / sigma ); // 3 octaves: exp( -x / 3 ) = 0.10
             const float powder = 1.0 - exp( -d * 6.0 );
             // Three multi-scatter octaves (Schneider / Hillaire): each one is
             // less extinct than the last. The floor keeps a thick deck from
@@ -229,7 +258,10 @@ void main() {
     // "cloud band" was this bug seen edge-on).
     const vec2 ndc = vec2( inTexcoord.x * 2.0 - 1.0, 1.0 - inTexcoord.y * 2.0 );
     const vec3 dir = normalize( pc.Fwd.xyz + pc.Right.xyz * ndc.x + pc.Up.xyz * ndc.y );
-    const float amp2 = texture( uLayerParams, vec2( 0.5 ) ).r;
+    const vec4 layerParams = texelFetch( uLayerParams, ivec2( 0 ), 0 );
+    const float amp2 = layerParams.r;
+    const int steps1 = int( layerParams.g );
+    const int steps2 = int( layerParams.b );
     // Both slabs, then march them front to back (the second layer sits above
     // the deck, but a camera above it sees it first).
     vec2 range1 = slabRange( pc.Up.w, pc.Fwd.w, dir );
@@ -253,14 +285,14 @@ void main() {
     // Second layer first when the camera (or the ray) reaches it sooner.
     const float seed = fract( pc.CamPos.w * 0.618034 );
     if ( bSeg2 && ( !bSeg1 || range2.x < range1.x ) ) {
-        marchSegment( dir, range2.x, range2.y, 16, seed + 0.31, true, transmittance, light, hitT );
+        marchSegment( dir, range2.x, range2.y, steps2, seed + 0.31, true, transmittance, light, hitT );
         if ( bSeg1 ) {
-            marchSegment( dir, range1.x, range1.y, 56, seed, false, transmittance, light, hitT );
+            marchSegment( dir, range1.x, range1.y, steps1, seed, false, transmittance, light, hitT );
         }
     } else {
-        marchSegment( dir, range1.x, range1.y, 56, seed, false, transmittance, light, hitT );
+        marchSegment( dir, range1.x, range1.y, steps1, seed, false, transmittance, light, hitT );
         if ( bSeg2 ) {
-            marchSegment( dir, range2.x, range2.y, 16, seed + 0.31, true, transmittance, light, hitT );
+            marchSegment( dir, range2.x, range2.y, steps2, seed + 0.31, true, transmittance, light, hitT );
         }
     }
     float alpha = 1.0 - transmittance;
