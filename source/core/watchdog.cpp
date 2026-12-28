@@ -1,6 +1,8 @@
 #include "shared.h"
 #include "watchdog.h"
 
+#include "system/platform_mac.h"
+
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -38,9 +40,15 @@ FILE *gpOwnFile = nullptr;
 std::string gOwnPath;
 
 int64_t NowMs() {
+#if defined( __APPLE__ )
+    // steady_clock keeps counting while a Mac sleeps: opening the lid after a
+    // minute then looked like a hang, and the kill guard ended the game.
+    return PlatformMac::GetAwakeMs();
+#else
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch() )
         .count();
+#endif
 }
 
 // The watchdog's own file first (nothing else can block it), then the game
@@ -103,6 +111,14 @@ void ThreadMain() {
         const uint64_t frame = gLastFrame.load();
         const char *pPhase = gpPhase.load();
 
+#if defined( __APPLE__ )
+        // A menu left open or a window edge held with the mouse stops the frame
+        // loop for as long as the player likes: not a hang.
+        if ( gapMs >= gIntervalMs && PlatformMac::IsMainThreadInCocoaLoop() ) {
+            gLastBeatMs.store( nowMs );
+            continue;
+        }
+#endif
         if ( gapMs >= gIntervalMs ) {
             // The kill guard: the kill deadline counts from the last beat, so
             // a threshold shorter than the report cadence still lands within

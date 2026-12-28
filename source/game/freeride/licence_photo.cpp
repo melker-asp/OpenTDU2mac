@@ -1,6 +1,7 @@
 #include "shared.h"
 #include "licence_photo.h"
 #include "filesystem/gs_file.h"
+#include "game/player_profile.h"
 #include "render/gs_render.h"
 #include "render/image_file.h"
 #include "system/cmd_line.h"
@@ -20,7 +21,8 @@ std::string Path() {
     if ( gpFile == nullptr ) {
         return std::string();
     }
-    return ( gpFile->getUserDataFolder() / "Licence00.png" ).string();
+    // Beside the save: each launcher profile has its own photo.
+    return ( std::filesystem::path( GetProfileFolder() ) / "Licence00.png" ).string();
 }
 
 bool Exists() {

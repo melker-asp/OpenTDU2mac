@@ -607,6 +607,7 @@ bool CinematicCar::load( const Desc &requested ) {
          !carBank.load( carPath.c_str() ) ) {
         return false;
     }
+    carBank.setModelName( modelName );
     // Named after the load: before it the bank paths are empty, both owners
     // were "#<id>" (one merged owner) and unload() released "<path>#<id>",
     // which never matched - the car textures leaked on every load.
@@ -620,6 +621,7 @@ bool CinematicCar::load( const Desc &requested ) {
     const std::string interiorPath = folder + "interiors/" + carName + "_i.bnk";
     if ( desc.bInterior && gpFile->fileExists( interiorPath.c_str() ) &&
          interiorBank.load( interiorPath.c_str() ) ) {
+        interiorBank.setModelName( carName + "_i" );
         const std::string interiorOwner = textureOwnerName( interiorBank );
         textures.loadBankTextures( interiorBank, interiorOwner.c_str() );
         // The cockpit model (<car>_i.3dd, car frame) [INF: when the game
@@ -723,6 +725,10 @@ bool CinematicCar::load( const Desc &requested ) {
     car.setKeepParsedGeometry( requested.bKeepParsedGeometry );
     if ( !car.load( *pRenderer, carBank, modelName.c_str(), nullptr,
                     carOwner.c_str() ) ) {
+        // A mod's bank with a model that cannot be read: the game's own instead.
+        if ( gpFile->rejectModFile( carPath.c_str(), "the car's model in it cannot be read" ) ) {
+            return load( requested );
+        }
         return false;
     }
     if ( rimBank.load(

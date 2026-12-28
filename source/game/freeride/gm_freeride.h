@@ -192,6 +192,23 @@ private:
     void tickTessMission( float deltaTime );
     void finishTessMission();
 
+    // Story steps 8..12 inside FREERIDE (the Steam exe's step machine 0xadd930 [CODE]):
+    // 8 "Tuto FROG" (tick 0xadd420), 9 "Go Home", 10 -> 11 out of the caravan (0xadec0a),
+    // 12 "Hawai First Freeride" (0xadf046). docs/re/story_walkthrough_mac.md.
+    void startFrogTutorial();
+    void tickFrogTutorial( float deltaTime );
+    void startGoHome();
+    void finishCaravanStep();
+    void startHawaiFirstFreeride();
+    void tickHawaiFirstFreeride();
+    float frogTimer = 0.0f;
+    float frogLastGauge = 0.0f; // +0x708
+    int32_t frogLostChains = 0; // +0x704
+    bool bFrogTutorial = false;
+    bool bFrogBanked = false;
+    bool bHawaiFirstFreeride = false;
+    Vector3f hawaiHomeEntrance;
+
     // The Jane event (EVENJANE, DBEvent 27 _eventtype 12, goal 4038 "Join Jane who needs some help" / 6112 "Drop me at
     // the driving school"): drive Jane O'Mahan from the start gate to the off-road school (ERS_B) [DATA:
     // ig2/evenjane.ig2 gate #1 = (17178, 130, 18110), 33 m from the ERS_B spot; VMod -1 = the player's own car].

@@ -15,6 +15,7 @@
 #include "game/licenses.h"
 #include "game/player_profile.h"
 #include "input/gs_input.h"
+#include "physics/havok_collision.h"
 #include "render/gs_render.h"
 #include "system/cmd_line.h"
 #include "tdu_instance.h"
@@ -508,6 +509,14 @@ bool GMShop::enter( TestDriveGameInstance *pInstance ) {
     // only evaluates /:EnoughMoney when state_Demo == 0.
     ui.setVariable( "/:Version", "W.I.P" );
     ui.setVariableBool( "/:state_Demo", false );
+    if ( !bFreeRide && profile.StoryStep == 7 &&
+         std::none_of( cars.begin(), cars.end(), [&profile]( const ShopCar &car ) { return car.Price <= profile.Money; } ) ) {
+        // A save from before the start money was paid (GMFreeRide::enter): the story's dealer cannot be left
+        // without a car, so the player gets that money here.
+        profile.Money = kStoryStartMoney;
+        OTDU_LOG_INFO( "SHOP: no car within reach, story start money $%d\n", profile.Money );
+        SaveProfile( "story start money" );
+    }
     updateMoneyVariables();
     walk.setSelectionCallback( [this]( int32_t index ) { onSelection( index ); } );
     walk.setCursorLabels( true );
@@ -649,8 +658,16 @@ void GMShop::startWalk() {
                 } else {
                     nose = Vector3f( 0.0f, 0.0f, 1.0f );
                 }
-                const float viewYaw = std::atan2( nose.x, nose.z ) + 35.0f * kDegToRad;
-                eye = target + Vector3f( std::sin( viewYaw ) * 6.5f, 0.9f, std::cos( viewYaw ) * 6.5f );
+                // The first spot around the car that sees it: at the story's used car dealer the 35 degree one is
+                // inside a wall, and the reticle never reached the car.
+                for ( const float offset : { 35.0f, -35.0f, 70.0f, -70.0f, 110.0f, -110.0f, 145.0f, -145.0f } ) {
+                    const float viewYaw = std::atan2( nose.x, nose.z ) + offset * kDegToRad;
+                    eye = target + Vector3f( std::sin( viewYaw ) * 6.5f, 0.9f, std::cos( viewYaw ) * 6.5f );
+                    float hit = 0.0f;
+                    if ( !RaycastHavokCollision( scene.getCollision(), eye, ( target - eye ).normalized(), 3.5f, hit ) ) {
+                        break;
+                    }
+                }
                 walk.placeLooking( scene, eye, target );
                 OTDU_LOG_INFO( "SHOP: -shopaim %d: looking at %s three-quarter front (eye %.2f %.2f %.2f)\n", index,
                                car.Name.c_str(), eye.x, eye.y, eye.z );
@@ -1443,11 +1460,12 @@ bool GMShop::buyOrEvaluate( bool bEvalOnly ) {
     // "C_INSTALL_FROG" (story step < 11), the goal closed (FUN_00d61700), the
     // money display hidden, +0x1fa9 = 1: C_EXPLAIN_FROG once the walk mode is
     // off (DAT_010268b6, set by wmof) [CODE].
-    if ( bFreeRide ) {
-        // The free-ride garage (the dealer menu's records: OwnedCars + the
-        // ordered paint), and the bought car is the one the player drives out
+    {
+        // The garage (the dealer menu's records: OwnedCars + the ordered
+        // paint), and the bought car is the one the player drives out
         // (PlayerProfile::DrivenCarId) - FREERIDE loads it at enter, so the
-        // runtime model swap of the native dealer is not needed.
+        // runtime model swap of the native dealer is not needed. The story's
+        // first car too: profile.Garage below is not in the save.
         if ( std::find( profile.OwnedCars.begin(), profile.OwnedCars.end(), car.IdCar ) == profile.OwnedCars.end() ) {
             profile.OwnedCars.push_back( car.IdCar );
         }
@@ -1552,11 +1570,11 @@ void GMShop::onCinematicEnd( const std::string &name ) {
         // (FUN_00b10da0 case 9: FREERIDE at the dealer exit FUN_00a6a650,
         // C_INSTALL_FROG of estol_b.bnk, pack_freerideFROG, timer 300 s, goal
         // TUTO_FROG) [CODE].
-        state = eState::Done;
         PlayerProfile &profile = GetPlayerProfile();
         profile.StoryStep = 8;
         OTDU_LOG_INFO( "SHOP: end of C_EXPLAIN_FROG -> FREERIDE, story step 8 'Tuto FROG'\n" );
-        pGameInstance->setNextGameMode( eGameMode::GM_FreeRide );
+        SaveProfile( "story step 8" ); // only here: the car and the step go into the save together
+        leaveToFreeRide( "story car bought" );
     }
 }
 

@@ -70,6 +70,7 @@ public:
     inline int32_t getLevel() const { return level; }
     inline int32_t getHudLevel() const { return level <= 9 ? level + 1 : level; }
     inline int32_t getProgress() const { return level <= 9 ? static_cast<int32_t>( progress ) : 1; }
+    inline float getGauge() const { return progress; } // +0x254, not rounded (the FROG tutorial watches it)
     inline int32_t getThreshold() const { return level <= 9 ? static_cast<int32_t>( config.PpTarget[level + 1] ) : 1; }
     int32_t getMoneyForLevel() const;
     int32_t getMoneyForNextLevel() const;

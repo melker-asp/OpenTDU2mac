@@ -20,6 +20,7 @@
 #include "render/gs_render.h"
 #include "render/rhi/render_backend.h"
 #include "system/cmd_line.h"
+#include "system/platform_mac.h"
 
 #include "game/bootmenu/gm_login.h"
 #include "game/achievements.h"
@@ -60,6 +61,13 @@ int32_t TestDrive::InitAndRun( const char **pCmdLineArgs,
     CmdLine::Initialize( argCount, pCmdLineArgs );
 
     const char *pLogPath = CmdLine::GetArgValue( "-log" );
+#if defined( __APPLE__ )
+    // Beside the saves: the current folder is '/' for a game started from the Finder.
+    const std::string macLogPath = ( PlatformMac::GetUserDataFolder() / "opentdu2.log" ).string();
+    if ( pLogPath == nullptr ) {
+        pLogPath = macLogPath.c_str();
+    }
+#endif
     Logger::Initialize(
         CmdLine::HasArg( "-nolog" )
             ? nullptr
@@ -403,22 +411,9 @@ bool TestDriveGameInstance::initialize() {
     // is reachable and the story's own grants (the caravan at 10) apply.
     if ( CmdLine::HasArg( "-storystep" ) ) {
         const int32_t step = CmdLine::GetArgInt( "-storystep", 0 );
-        static const eGameMode kStepModes[] = {
-            eGameMode::GM_AvatarChoice, eGameMode::GM_FirstWalkMode, eGameMode::GM_FreeRide, eGameMode::GM_Cine,
-            eGameMode::GM_FreeRide,     eGameMode::GM_Cine,         eGameMode::GM_Cine,     eGameMode::GM_Shop,
-            eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide, eGameMode::GM_FreeRide,
-            eGameMode::GM_FreeRide,     eGameMode::GM_Cine };
-        // 13 "Igloo First Intro" = CINE kind 0x2b (isl_igloo.bnk at the Hawai
-        // spot EPH_L0A_1276, gm_cine.cpp) [INF: the step name + the kind table
-        // entry; the step's enter case is encrypted].
-        static const int32_t kStepCineKinds[] = { 0, 0, 0, 1, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0x2b };
         if ( step >= 0 && step < 14 ) {
-            firstGameMode = kStepModes[step];
+            firstGameMode = BeginStoryStep( step );
             GetPlayerProfile().StoryStep = step;
-            if ( kStepCineKinds[step] != 0 ) {
-                GetCineRequest().Kind = kStepCineKinds[step];
-                GetCineRequest().bStoryCallback = true;
-            }
             if ( step >= 9 && step <= 12 ) {
                 // The step's own name from the retail table, so a run says what
                 // it is testing; 12/13 are the Hawai steps (pass -island hawai).
@@ -438,6 +433,25 @@ bool TestDriveGameInstance::initialize() {
     }
     setNextGameMode( firstGameMode );
     return true;
+}
+
+eGameMode TestDriveGameInstance::BeginStoryStep( int32_t step ) {
+    static const eGameMode kStepModes[] = {
+        eGameMode::GM_AvatarChoice, eGameMode::GM_FirstWalkMode, eGameMode::GM_FreeRide, eGameMode::GM_Cine,
+        eGameMode::GM_FreeRide,     eGameMode::GM_Cine,         eGameMode::GM_Cine,     eGameMode::GM_Shop,
+        eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide,     eGameMode::GM_FreeRide, eGameMode::GM_FreeRide,
+        eGameMode::GM_FreeRide,     eGameMode::GM_Cine };
+    // 13 "Igloo First Intro" = CINE kind 0x2b (isl_igloo.bnk at the Hawai
+    // spot EPH_L0A_1276, gm_cine.cpp) [CODE].
+    static const int32_t kStepCineKinds[] = { 0, 0, 0, 1, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0x2b };
+    if ( step < 0 || step >= 14 ) {
+        return eGameMode::GM_FreeRide;
+    }
+    if ( kStepCineKinds[step] != 0 ) {
+        GetCineRequest().Kind = kStepCineKinds[step];
+        GetCineRequest().bStoryCallback = true;
+    }
+    return kStepModes[step];
 }
 
 void TestDriveGameInstance::terminate() {
@@ -904,7 +918,11 @@ void TestDriveGameInstance::mainLoop() {
 //           e.g. hold=W, hold=Left Shift) or mouse_left / mouse_right /
 //           mouse_middle (mouse button held), wheel=<notches> (mouse wheel),
 //           device=keyboard|pad|ps|xbox (the last-used device and pad
-//           family: the button prompts)
+//           family: the button prompts), window=<w>x<h> | fullscreen |
+//           windowed | minimize | restore (what the player does to the window),
+//           click=<x>,<y> (a left click at a point of the window, through SDL's
+//           event queue like a real one), tap=<SDL scancode name> (the same for
+//           a key: unlike key= it goes through the key mapping)
 void TestDriveGameInstance::parseAutoplay( const char *pScript ) {
     std::string script( pScript );
     size_t start = 0;
@@ -1021,6 +1039,52 @@ void TestDriveGameInstance::runAutoplay() {
         if ( command.Command == "wheel" ) {
             pInput->injectMouseWheel(
                 static_cast<float>( atof( command.Argument.c_str() ) ) );
+            continue;
+        }
+        if ( command.Command == "window" ) {
+            int32_t width = 0, height = 0;
+            if ( command.Argument == "fullscreen" || command.Argument == "windowed" ) {
+                SDL_SetWindowFullscreen( pWindow, command.Argument == "fullscreen" );
+            } else if ( command.Argument == "minimize" ) {
+                SDL_MinimizeWindow( pWindow );
+            } else if ( command.Argument == "restore" ) {
+                SDL_RestoreWindow( pWindow );
+            } else if ( sscanf( command.Argument.c_str(), "%dx%d", &width, &height ) == 2 ) {
+                SDL_SetWindowSize( pWindow, width, height );
+            }
+            continue;
+        }
+        if ( command.Command == "tap" ) {
+            for ( const bool bDown : { true, false } ) {
+                SDL_Event event = {};
+                event.type = bDown ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                event.key.windowID = SDL_GetWindowID( pWindow );
+                event.key.scancode = SDL_GetScancodeFromName( command.Argument.c_str() );
+                event.key.down = bDown;
+                SDL_PushEvent( &event );
+            }
+            continue;
+        }
+        if ( command.Command == "click" ) {
+            float x = 0.0f, y = 0.0f;
+            sscanf( command.Argument.c_str(), "%f,%f", &x, &y );
+            SDL_Event event = {};
+            event.type = SDL_EVENT_MOUSE_MOTION;
+            event.motion.windowID = SDL_GetWindowID( pWindow );
+            event.motion.x = x;
+            event.motion.y = y;
+            SDL_PushEvent( &event );
+            for ( const bool bDown : { true, false } ) {
+                event = {};
+                event.type = bDown ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                event.button.windowID = SDL_GetWindowID( pWindow );
+                event.button.button = SDL_BUTTON_LEFT;
+                event.button.down = bDown;
+                event.button.clicks = 1;
+                event.button.x = x;
+                event.button.y = y;
+                SDL_PushEvent( &event );
+            }
             continue;
         }
         if ( command.Command == "shot" ) {

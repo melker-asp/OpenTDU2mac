@@ -19,14 +19,15 @@ void RenderFile::VisitSections( const uint8_t *pFile,
         while ( offset + sizeof( Section ) <= end ) {
             Section section;
             memcpy( &section, pFile + offset, sizeof( Section ) );
-            if ( section.Size < sizeof( Section ) || offset + section.Size > end ) {
+            if ( section.Size < sizeof( Section ) || section.Size > end - offset ) {
                 return true;
             }
             if ( !visitor( section, offset, depth ) ) {
                 return false;
             }
             const uint32_t dataSize = Max<uint32_t>( section.DataSize, sizeof( Section ) );
-            if ( section.Size > dataSize ) {
+            // The depth: real files stay under 5, a damaged one must not fill the stack.
+            if ( section.Size > dataSize && depth < 32 ) {
                 if ( !visitRange( offset + dataSize, offset + section.Size, depth + 1 ) ) {
                     return false;
                 }

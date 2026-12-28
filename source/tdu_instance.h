@@ -56,6 +56,10 @@ public:
     // The switch happens at the beginning of the next frame.
     void setNextGameMode( eGameMode nextGameMode );
 
+    // The game mode a story step starts in (0..13, the enter events of the step
+    // machine); a step told by a CINE cinematic also gets its request.
+    static eGameMode BeginStoryStep( int32_t step );
+
 private:
     SDL_Window *pWindow;
     std::vector<GameSystem *> services;

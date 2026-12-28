@@ -193,12 +193,12 @@ bool Render3DG::parsePrimitive( const uint8_t *pFile, uint32_t fileSize, uint32_
     outPrimitive.MaterialIndex = ReadAt<uint16_t>( pFile, payload + 0x10 );
     const uint16_t primitiveType = ReadAt<uint16_t>( pFile, payload + 0x12 );
 
-    if ( vertexBufferOffset + 0x30 > fileSize || ReadAt<uint32_t>( pFile, vertexBufferOffset ) != kVertexBufferMagic ) {
+    if ( fileSize < 0x30 || vertexBufferOffset > fileSize - 0x30 || ReadAt<uint32_t>( pFile, vertexBufferOffset ) != kVertexBufferMagic ) {
         return false;
     }
     // Heightfields (terrain) have no index buffer: the renderer provides a
     // shared grid (texcoords) and index buffer.
-    const bool bHasIndices = indexBufferOffset != 0 && indexBufferOffset + 0x20 <= fileSize &&
+    const bool bHasIndices = indexBufferOffset != 0 && indexBufferOffset <= fileSize - 0x20 &&
                              ReadAt<uint32_t>( pFile, indexBufferOffset ) == kIndexBufferMagic;
 
     // Vertex buffer
@@ -236,7 +236,7 @@ bool Render3DG::parsePrimitive( const uint8_t *pFile, uint32_t fileSize, uint32_
     const uint32_t dataOffset = vertexBufferOffset + 0x30;
     const uint32_t streamBase[2] = { dataOffset, dataOffset + numVertex * streamStride[0] };
     if ( semanticCount[VS_Position] == 0 ||
-         dataOffset + numVertex * ( streamStride[0] + streamStride[1] ) > fileSize ) {
+         static_cast<uint64_t>( numVertex ) * ( streamStride[0] + streamStride[1] ) > fileSize - dataOffset ) {
         OTDU_LOG_WARN( "Unsupported vertex layout (3DG primitive at 0x%x)\n", primitiveOffset );
         return false;
     }
@@ -329,7 +329,7 @@ bool Render3DG::parsePrimitive( const uint8_t *pFile, uint32_t fileSize, uint32_
     // Index buffer
     const uint32_t numIndex = ReadAt<uint32_t>( pFile, indexBufferOffset + 0x10 );
     const uint32_t indexDataOffset = indexBufferOffset + 0x20;
-    if ( indexDataOffset + numIndex * 2 > fileSize ) {
+    if ( numIndex > ( fileSize - indexDataOffset ) / 2 ) {
         return false;
     }
     std::vector<uint32_t> rawIndices( numIndex );

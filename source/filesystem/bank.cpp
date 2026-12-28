@@ -77,6 +77,28 @@ bool Bank::loadFromMemory( std::vector<uint8_t> &&bankBuffer,
     return true;
 }
 
+void Bank::setModelName( const std::string &modelName ) {
+    if ( findEntry( modelName.c_str(), "3dd" ) != nullptr ) {
+        return;
+    }
+    const std::vector<const BankEntry *> scenes = findEntriesByExtension( "3dd" );
+    if ( scenes.empty() ) {
+        return;
+    }
+    const std::string oldName = ToLower( scenes[0]->Name );
+    for ( BankEntry &entry : entries ) {
+        const std::string name = ToLower( entry.Name );
+        for ( const char *pSuffix : { "", "_max", "_min", "_color" } ) {
+            if ( name == oldName + pSuffix ) {
+                entry.Name = modelName + pSuffix;
+                entry.Filename = entry.Name + "." + entry.Extension;
+            }
+        }
+    }
+    OTDU_LOG_INFO( "Bank '%s' holds the model '%s', used as '%s'\n", bankPath.c_str(), oldName.c_str(),
+                   modelName.c_str() );
+}
+
 uint32_t Bank::resolveIndex( const uint8_t *pIndexes,
                              uint32_t numEntries,
                              uint32_t index ) const {
@@ -100,10 +122,14 @@ void Bank::parseDirectory( const uint8_t *pDirectory,
     //  - negative: inner node; |length| chars (0x80 => next byte + 0x80),
     //    followed by a 7-bit varint number of children, then the name.
     //  - positive: leaf (file); length chars (0x7f => next byte + 0x7f).
-    std::function<const uint8_t *( const uint8_t *, const std::string & )>
+    // A damaged tree ends the walk (nullptr): 'left' says how much can be read,
+    // and no real tree is anywhere near kMaxDepth deep.
+    constexpr int32_t kMaxDepth = 64;
+    const auto left = [&]( const uint8_t *p ) { return pDirectoryEnd - p; };
+    std::function<const uint8_t *( const uint8_t *, const std::string &, int32_t )>
         parseNode = [&]( const uint8_t *p,
-                         const std::string &prefix ) -> const uint8_t * {
-        if ( p >= pDirectoryEnd ) {
+                         const std::string &prefix, int32_t depth ) -> const uint8_t * {
+        if ( left( p ) < 2 || depth > kMaxDepth ) {
             return nullptr;
         }
         int8_t length = static_cast<int8_t>( *p++ );
@@ -116,15 +142,21 @@ void Bank::parseDirectory( const uint8_t *pDirectory,
             uint32_t shift = 0;
             int8_t byte;
             do {
+                if ( left( p ) < 1 || shift > 28 ) {
+                    return nullptr;
+                }
                 byte = static_cast<int8_t>( *p++ );
                 numChildren |= ( static_cast<uint32_t>( byte ) & 0x7f ) << shift;
                 shift += 7;
             } while ( byte < 0 );
+            if ( left( p ) < nameLength ) {
+                return nullptr;
+            }
             std::string name( reinterpret_cast<const char *>( p ), nameLength );
             p += nameLength;
             std::string childPrefix = prefix + name + '\\';
             for ( uint32_t i = 0; i < numChildren && p != nullptr; i++ ) {
-                p = parseNode( p, childPrefix );
+                p = parseNode( p, childPrefix, depth + 1 );
             }
             return p;
         }
@@ -132,6 +164,9 @@ void Bank::parseDirectory( const uint8_t *pDirectory,
         int32_t nameLength = length;
         if ( length == 0x7f ) {
             nameLength = *p++ + 0x7f;
+        }
+        if ( left( p ) < nameLength ) {
+            return nullptr;
         }
         std::string name( reinterpret_cast<const char *>( p ), nameLength );
         p += nameLength;
@@ -141,7 +176,7 @@ void Bank::parseDirectory( const uint8_t *pDirectory,
 
     const uint8_t *p = pDirectory;
     while ( p != nullptr && p < pDirectoryEnd && *p != 0 ) {
-        p = parseNode( p, std::string() );
+        p = parseNode( p, std::string(), 0 );
     }
 }
 
@@ -192,11 +227,17 @@ bool Bank::parse() {
         return false;
     }
 
-    // Some banks use the TDU1 0x10 bytes layout; detect it from the section
-    // size (NumEntries + 1 records).
-    uint32_t sectionStride = sizeof( BankSection );
-    if ( numEntries > 0 && tableSize / ( numEntries + 1 ) == 0x10 ) {
-        sectionStride = 0x10;
+    const uint32_t sectionStride = getTableStride( tableSize, numEntries );
+    // A damaged bank: the lists must lie inside the file.
+    const auto holds = [&]( const uint8_t *pSection, uint64_t size ) {
+        return size <= buffer.size() - static_cast<size_t>( pSection - pMemory );
+    };
+    const uint64_t indexSize = numEntries < 0x100 ? 1 : numEntries < 0x10000 ? 2 : 4;
+    if ( !holds( pTable, static_cast<uint64_t>( numEntries ) * sectionStride ) ||
+         ( pTypes != nullptr && !holds( pTypes, static_cast<uint64_t>( numEntries ) * sizeof( BankType ) ) ) ||
+         ( pIndexes != nullptr && !holds( pIndexes, numEntries * indexSize ) ) ) {
+        OTDU_LOG_WARN( "Damaged bank: %u files, more than its lists hold\n", numEntries );
+        return false;
     }
 
     entries.resize( numEntries );
@@ -207,7 +248,7 @@ bool Bank::parse() {
 
         BankEntry &entry = entries[i];
         entry.Index = static_cast<int32_t>( i );
-        if ( section.Offset >= 0 &&
+        if ( section.Offset >= 0 && section.Size >= 0 &&
              static_cast<size_t>( section.Offset ) + section.Size <=
                  buffer.size() ) {
             entry.pData = pMemory + section.Offset;

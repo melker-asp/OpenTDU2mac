@@ -95,6 +95,11 @@ public:
     bool load( const char *pPath );
     bool loadFromMemory( std::vector<uint8_t> &&bankBuffer, const char *pName );
     void unload();
+    // A model bank is read by the names in it ("california.3dd", ".dhk",
+    // "california_max.xmb"...). A mod that puts another car's bank under this
+    // car's file name keeps that car's names inside: they are renamed here. Does
+    // nothing for a bank that has a "<model name>.3dd".
+    void setModelName( const std::string &modelName );
     // Exchanges the contents (a bank loaded on a worker is handed to its owner).
     void swap( Bank &other );
 
@@ -112,6 +117,13 @@ public:
     static void parseDirectory( const uint8_t *pDirectory,
                                 const uint8_t *pDirectoryEnd,
                                 std::vector<std::string> &outPaths );
+    // Bytes per table record: some banks use the TDU1 layout (0x10 bytes). Told
+    // from the section size (NumEntries + 1 records).
+    static inline uint32_t getTableStride( uint32_t tableSize, uint32_t numEntries ) {
+        return numEntries > 0 && tableSize / ( static_cast<uint64_t>( numEntries ) + 1 ) == 0x10
+                   ? 0x10
+                   : sizeof( BankSection );
+    }
 
 private:
     std::string bankPath;
