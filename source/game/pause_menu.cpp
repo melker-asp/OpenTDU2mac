@@ -1246,9 +1246,7 @@ void PauseMenu::tickMovieInput( float deltaTime ) {
     // squares, the option rows, their arrows and sliders and the prompt bar
     // [DATA, MAIN.vmf]. The list of the Controls page is the exception: the
     // movie only gets the pointer there (tickControlsMouse).
-    if ( bOnControlsPage && isControlsListActive() ) {
-        player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), gpInput->wasMouseMoved(), false, false );
-    } else {
+    if ( !bOnControlsPage || !isControlsListActive() ) {
         SendMouse( player );
     }
     if ( bInOptions && bRowsExtended && ( openPage == eRowsPage::Video || openPage == eRowsPage::Gamma ) ) {
@@ -2644,6 +2642,8 @@ void PauseMenu::tickControlsMouse( bool bListActive ) {
     if ( !gpInput->wasMouseMoved() && !bClicked && !bRightClicked ) {
         return;
     }
+    // Here, not in tickMovieInput: that runs after this, and a click would count where the pointer was a frame ago.
+    player.updateMouse( gpInput->getMouseX(), gpInput->getMouseY(), true, false, false );
     float mouseX = 0.0f, mouseY = 0.0f;
     player.getMouseStagePosition( mouseX, mouseY );
     for ( int32_t line = 1; line <= kControlViewLines; line++ ) {
