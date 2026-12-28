@@ -3,6 +3,7 @@
 
 #include "flash/flash_localization.h"
 #include "flash/gs_flash.h"
+#include "game/flash_mouse.h"
 #include "input/gs_input.h"
 #include "system/cmd_line.h"
 
@@ -157,6 +158,7 @@ void RaceResultScreen::tick( float deltaTime ) {
             player.sendKey( key.SwfKey );
         }
     }
+    SendMouse( player ); // the prompt bar and the menu lines have their own handlers [DATA]
     const float stickY = gpInput->getLeftStickY();
     stickRepeat = std::fabs( stickY ) > 0.6f ? Max( 0.0f, stickRepeat - deltaTime ) : 0.0f;
     if ( std::fabs( stickY ) > 0.6f && stickRepeat <= 0.0f ) {

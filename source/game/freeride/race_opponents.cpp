@@ -1068,11 +1068,12 @@ std::vector<RaceOpponents::Standing> RaceOpponents::getStandings() const {
                           []( const Standing &a, const Standing &b ) { return a.Average > b.Average; } );
         return standings;
     }
-    std::stable_sort( standings.begin(), standings.end(), []( const Standing &a, const Standing &b ) {
+    // Once the player is home, the cars still on the road rank by the time their table line shows.
+    std::stable_sort( standings.begin(), standings.end(), [this]( const Standing &a, const Standing &b ) {
         if ( a.bFinished != b.bFinished ) {
             return a.bFinished;
         }
-        if ( a.bFinished ) {
+        if ( a.bFinished || bPlayerFinished ) {
             return a.Time < b.Time;
         }
         return a.Progress > b.Progress;

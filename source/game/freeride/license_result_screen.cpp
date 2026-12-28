@@ -4,6 +4,7 @@
 #include "database/gs_database.h"
 #include "flash/flash_localization.h"
 #include "flash/gs_flash.h"
+#include "game/flash_mouse.h"
 #include "input/gs_input.h"
 #include "system/cmd_line.h"
 
@@ -197,6 +198,7 @@ void LicenseResultScreen::tick( float deltaTime ) {
             player.sendKey( key.SwfKey );
         }
     }
+    SendMouse( player ); // the prompt bar and the menu lines have their own handlers [DATA]
     // The left stick steps the menu like the D-pad.
     const float stickY = gpInput->getLeftStickY();
     stickRepeat = Max( 0.0f, stickRepeat - deltaTime );
