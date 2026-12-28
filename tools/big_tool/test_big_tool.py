@@ -344,6 +344,92 @@ class BigToolTest(unittest.TestCase):
         self.assert_fails(self.run_tool("extract", self.big, self.out, "-only", "a/b.bnk"), "already exists")
         self.assertEqual((self.out / "a/b.bnk").read_bytes(), b"old")
 
+    # --- find: the engine's own file system (GSFile) on top of the archives ---
+
+    def make_game(self, archives, loose=()):
+        """archives: {stem: {path: bytes}}, loose: {path: bytes}."""
+        game = self.dir / "game"
+        (game / "Euro" / "Bnk").mkdir(parents=True)
+        for stem, files in archives.items():
+            entries, data = [], b""
+            for path, payload in files.items():
+                entries.append((path_hash(path), len(payload), len(data)))
+                data += mask(payload)
+            (game / (stem + ".map")).write_bytes(make_map(entries))
+            (game / (stem + ".big")).write_bytes(data)
+        self.write_tree(game, dict(loose))
+        return game
+
+    def write_tree(self, folder, files):
+        for path, payload in files.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_bytes(payload)
+
+    def test_find_order(self):
+        """Mod folder, then the packages in their order, loose file, archive."""
+        path = "euro/bnk/vehicles/car.bnk"
+        game = self.make_game({"bigfile_EU_1": {path: b"a" * 11}})
+        mods = self.dir / "mods"
+        mods.mkdir()
+
+        def size():
+            result = self.run_tool("find", game, "Euro\\Bnk\\Vehicles/CAR.bnk", "-mods", mods)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("1 read from the file cache", result.stdout)
+            line = next(x for x in result.stdout.splitlines() if " bytes from " in x)
+            return int(line.split(": ")[1].split()[0]), line
+
+        self.assertEqual(size()[0], 11)
+        self.assertIn("bigfile_EU_1:%016X" % path_hash(path), size()[1])
+        self.write_tree(game, {"Euro/Bnk/Vehicles/Car.bnk": b"l" * 22})
+        self.assertEqual(size()[0], 22)
+        self.write_tree(mods / "packages", {"low/" + path: b"p" * 33, "high/" + path: b"q" * 44})
+        self.assertEqual(size()[0], 22)  # not enabled
+        (mods / "enabled.txt").write_text("high\nlow\n")
+        self.assertEqual(size()[0], 44)
+        (mods / "enabled.txt").write_text("low\n")
+        self.assertEqual(size()[0], 33)
+        self.write_tree(mods, {path: b"m" * 55})
+        self.assertEqual(size()[0], 55)
+
+    def test_find_in_several_archives(self):
+        game = self.make_game({
+            "bigfile_EU_1": {"euro/a.bin": b"1" * 5, "euro/both.bin": b"1" * 6},
+            "bigfile_EU_2": {"euro/b.bin": b"2" * 7, "euro/empty.bin": b""},
+            "TDU2v9": {"euro/both.bin": b"3" * 8},
+        })
+        result = self.run_tool("find", game, "Euro/a.bin", "./Euro//b.bin", "euro/both.bin",
+                               "euro/empty.bin")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for text in ("a.bin: 5 bytes from bigfile_EU_1", "b.bin: 7 bytes from bigfile_EU_2",
+                     "both.bin: 8 bytes from TDU2v9", "empty.bin: 0 bytes from bigfile_EU_2"):
+            self.assertIn(text, result.stdout)
+
+    def test_find_missing_and_damaged(self):
+        game = self.make_game({"bigfile_EU_1": {"euro/a.bin": b"1" * 5},
+                               "bigfile_EU_2": {"euro/b.bin": b"2" * 7}})
+        result = self.run_tool("find", game, "euro/none.bin")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("euro/none.bin: not found", result.stdout)
+        # A damaged archive is left out, the others still work.
+        (game / "bigfile_EU_2.map").write_bytes(b"not a map")
+        (game / "alone.map").write_bytes(b"no .big next to it")
+        result = self.run_tool("find", game, "euro/a.bin", "euro/b.bin")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("euro/a.bin: 5 bytes", result.stdout)
+        self.assertIn("euro/b.bin: not found", result.stdout)
+        # An entry past the end of its .big is refused by every way to read it.
+        (game / "bigfile_EU_1.big").write_bytes(b"123")
+        result = self.run_tool("find", game, "euro/a.bin")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("euro/a.bin: not found", result.stdout)
+
+    def test_find_writes_nothing(self):
+        game = self.make_game({"bigfile_EU_1": {"euro/a.bin": b"1" * 5}})
+        before = {p: p.stat().st_mtime_ns for p in game.rglob("*")}
+        self.assertEqual(self.run_tool("find", game, "euro/a.bin").returncode, 0)
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in game.rglob("*")})
+
     def test_usage(self):
         self.build(self.files())
         for args in ([], ["list"], ["nope", self.big], ["extract", self.big], ["extract", self.big, self.out],

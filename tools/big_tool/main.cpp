@@ -3,6 +3,11 @@
 //   otdu2_big_tool extract <archive.big|.map> <output folder>
 //                          (-all | -only <path|hash> ...) [-names <file>]
 //   otdu2_big_tool verify  <archive.big|.map> [-names <file>]
+//   otdu2_big_tool find    <game folder> <game path> ... [-mods <folder>]
+//
+// find asks the game's own file system (GSFile) where it reads each path from: a
+// mod, a loose file or a bigfile. It loads the file every way the game does and
+// fails when they differ.
 //
 // The archives only store hashes. -names gives a text file with one game path
 // per line (optionally HEXHASH "path"); an entry without a known name is written
@@ -11,7 +16,10 @@
 // Exit code: 0 = ok, 1 = a problem was found, 2 = wrong usage.
 #include "shared.h"
 
+#include "core/path_utf8.h"
 #include "filesystem/big_archive.h"
+#include "filesystem/gs_file.h"
+#include "system/cmd_line.h"
 
 #include <algorithm>
 #include <fstream>
@@ -23,7 +31,8 @@ static int Usage() {
     printf( "otdu2_big_tool list    <archive.big|.map> [-names <file>]\n"
             "otdu2_big_tool extract <archive.big|.map> <output folder> "
             "(-all | -only <path|hash> ...) [-names <file>]\n"
-            "otdu2_big_tool verify  <archive.big|.map> [-names <file>]\n" );
+            "otdu2_big_tool verify  <archive.big|.map> [-names <file>]\n"
+            "otdu2_big_tool find    <game folder> <game path> ... [-mods <folder>]\n" );
     return 2;
 }
 
@@ -402,11 +411,74 @@ static int Verify( BigArchive &archive, const NameMap &names ) {
     return numErrors == 0 ? 0 : 1;
 }
 
+static int Find( int argc, char **argv ) {
+    std::vector<const char *> paths;
+    const char *pMods = nullptr;
+    for ( int i = 3; i < argc; i++ ) {
+        if ( strcmp( argv[i], "-mods" ) == 0 && i + 1 < argc ) {
+            pMods = argv[++i];
+        } else if ( argv[i][0] == '-' ) {
+            return Usage();
+        } else {
+            paths.push_back( argv[i] );
+        }
+    }
+    std::error_code ec;
+    if ( paths.empty() || ( pMods != nullptr && !fs::is_directory( pMods, ec ) ) ) {
+        return Usage();
+    }
+    // The user data folder is only named, nothing is written to it.
+    std::vector<const char *> args = { argv[0], "-game", argv[2], "-userdata", argv[2] };
+    if ( pMods != nullptr ) {
+        args.insert( args.end(), { "-mods", pMods } );
+    } else {
+        args.push_back( "-nomods" );
+    }
+    CmdLine::Initialize( static_cast<int32_t>( args.size() ), args.data() );
+
+    GSFile files;
+    if ( !files.initialize( nullptr ) || !fs::equivalent( files.getGameRoot(), argv[2], ec ) ) {
+        fprintf( stderr, "error: '%s' is not a game folder\n", argv[2] );
+        return 1;
+    }
+    int result = 0;
+    for ( const char *pPath : paths ) {
+        std::vector<uint8_t> direct, cached;
+        const uint64_t cachedBefore = files.getFileCacheStats().Bytes;
+        if ( !files.fileExists( pPath ) || !files.loadFile( pPath, direct ) ) {
+            printf( "%s: not found\n", Printable( pPath ).c_str() );
+            result = 1;
+            continue;
+        }
+        void *pBuffer = nullptr;
+        uint32_t size = 0;
+        bool bSame = files.loadFile( pPath, &pBuffer, &size ) && size == direct.size() &&
+                     ( size == 0 || memcmp( pBuffer, direct.data(), size ) == 0 );
+        TestDrive::FreeAligned( pBuffer );
+        // The background reader, as the world streaming uses it.
+        files.prefetchFile( pPath );
+        for ( int i = 0; i < 1000 && files.getFileCacheStats().Bytes < cachedBefore + direct.size(); i++ ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        bSame = bSame && files.loadFile( pPath, cached ) && cached == direct;
+        printf( "%s: %zu bytes from %s%s\n", Printable( pPath ).c_str(), direct.size(),
+                Printable( files.describeSource( pPath ) ).c_str(),
+                bSame ? "" : " - ERROR: the reads differ" );
+        result = bSame ? result : 1;
+    }
+    printf( "%u read from the file cache\n", files.getFileCacheStats().Hits );
+    files.terminate();
+    return result;
+}
+
 static int Run( int argc, char **argv ) {
     if ( argc < 3 ) {
         return Usage();
     }
     const std::string command = argv[1];
+    if ( command == "find" ) {
+        return Find( argc, argv );
+    }
     const bool bExtract = command == "extract";
     if ( !bExtract && command != "list" && command != "verify" ) {
         return Usage();
