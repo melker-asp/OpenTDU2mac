@@ -46,10 +46,13 @@ public:
     };
     struct Standing {
         std::string Name; // "" for the player
+        std::string Car;
         bool bPlayer = false;
         bool bFinished = false;
-        float Time = 0.0f;
+        float Time = 0.0f;     // still racing: the time expected from the pace so far
+        int32_t OutLap = 0;    // an eliminator: the lap it went out in (0: still in)
         float Progress = 0.0f; // metres along the course
+        float Average = 0.0f;  // a speedtrap race: the radars' average (m/s)
     };
 
     // The island road graph (MapScreen's; must outlive this object).
@@ -61,6 +64,25 @@ public:
                 const CinematicCar::SurfaceFunction &surface );
     void stop();
     inline bool isActive() const { return !racers.empty(); }
+    // A speedtrap race ('A'): every waypoint after the start is a radar and the racers rank on their average speed there
+    // [DATA: DBLoc 199]. An opponent's radar still ahead of it counts with the speed it is going to pass it at (its
+    // speed profile), so the ranking stands when the player is done first [INF]. Call after start().
+    // referenceSpeed: the file's SP2R (m/s). The course through the radars turns sharply at some of them, because the
+    // player may take them in any order: the drivers' speeds there come from the reference and their difficulty [INF].
+    void setSpeedtrapRace( bool bEnabled, float referenceSpeed = 0.0f );
+    // An eliminator: the last car over the line of every lap is out. Call after start().
+    void setEliminator( int32_t gatesPerLap );
+    inline bool isEliminator() const { return eliminatorGates > 0; }
+    inline bool isPlayerEliminated() const { return playerOutLap > 0; }
+    bool isPlayerAlone() const; // every opponent is out
+    std::string takeEliminated(); // the name of the driver who just went out ("" when none), one shot
+    // The place a speed (m/s) at waypoint n takes among the opponents' speeds there.
+    int32_t getTrapPlace( int32_t waypoint, float speed ) const;
+    // The player's average so far (m/s).
+    inline void setPlayerTrapAverage( float average ) { playerTrapAverage = average; }
+    // The driving line for a set of waypoints without any opponent (the -autorace test aid).
+    std::vector<Vector3f> routeCourse( const std::vector<Vector3f> &waypoints, float startHeading );
+    inline const std::vector<Vector3f> &getCourse() const { return course; }
 
     // The racing school's overtaking traffic (docs/re/licenses_spec.md 12.13): cars placed on the course at fixed
     // positions that drive it at a constant speed once the test runs (the .ig2's VEHI: position, VSph car id, Spmx speed).
@@ -129,15 +151,20 @@ private:
         float Brake = 8.0f;
         float Steer = 0.0f;
         float Stun = 0.0f;          // s of lost drive after a hit
-        bool bFinished = false;
+        bool bFinished = false;     // home, or out of an eliminator
+        int32_t OutLap = 0;         // eliminator: the lap it went out in
         bool bBraking = false;
         float FinishTime = 0.0f;
+        std::vector<float> TrapSpeeds; // speedtrap race: m/s per radar (the profile's until it is passed)
         Vector3f Position;
         float Yaw = 0.0f;
         float GroundY = 0.0f;
         bool bGround = false;
     };
 
+    // Out of an eliminator for a while: off the road, the others still have laps to drive there [INF].
+    inline bool isGone( const Racer &racer ) const { return racer.OutLap > 0 && lastRaceTime > racer.FinishTime + 6.0f; }
+    void pullAside( Racer &racer, float raceTime ) const;
     void buildCourse( const std::vector<Vector3f> &waypoints, float startHeading );
     void routeLeg( const Vector3f &from, const Vector3f &to, std::vector<Vector3f> &out ) const;
     struct EdgePoint {
@@ -168,12 +195,21 @@ private:
     std::vector<float> curvature;   // signed 1/m per course point (positive = left)
     float startDistance = 0.0f;     // the start line on the course
     float finishDistance = 0.0f;    // the finish line
+    std::vector<float> waypointDistances; // course distance of each waypoint
+    void tickEliminator( float raceTime );
+    int32_t eliminatorGates = 0; // gates per lap, 0: not an eliminator
+    int32_t eliminatorLap = 1;
+    int32_t playerOutLap = 0;
+    std::string eliminatedName;
+    bool bSpeedtrapRace = false;
+    float playerTrapAverage = 0.0f;
     std::vector<Racer> racers;
     Vector3f playerGrid;
     float playerDistance = 0.0f;
     float playerLateral = 0.0f;
     bool bPlayerFinished = false;
     float playerFinishTime = 0.0f;
+    float lastRaceTime = 0.0f;
     CinematicCar::SurfaceFunction surfaceFn;
     bool bNight = false;
 };

@@ -238,8 +238,10 @@ void RaceOpponents::buildCourse( const std::vector<Vector3f> &waypoints, float s
     // Leave the start line straight ahead for a few metres (the start gate's
     // heading): the nearest link point may lie a little behind it.
     raw.push_back( waypoints[0] + forward * 12.0f );
+    std::vector<size_t> waypointRaw{ 1 };
     for ( size_t i = 1; i < waypoints.size(); i++ ) {
         routeLeg( i == 1 ? raw.back() : waypoints[i - 1], waypoints[i], raw );
+        waypointRaw.push_back( raw.size() - 1 );
     }
     const size_t finishRaw = raw.size() - 1;
     {
@@ -251,8 +253,10 @@ void RaceOpponents::buildCourse( const std::vector<Vector3f> &waypoints, float s
     // Drop the points that double back (a link point just behind a gate):
     // a segment turning more than ~120 degrees against the previous one.
     std::vector<Vector3f> clean;
+    std::vector<size_t> cleanOf( raw.size(), 0 ); // the point each raw point became (or the one before it)
     size_t cleanFinish = 0;
     for ( size_t i = 0; i < raw.size(); i++ ) {
+        cleanOf[i] = clean.empty() ? 0 : clean.size() - 1;
         if ( !clean.empty() && FlatDistance( clean.back(), raw[i] ) < 0.5f ) {
             if ( i == finishRaw ) {
                 cleanFinish = clean.size() - 1;
@@ -270,6 +274,7 @@ void RaceOpponents::buildCourse( const std::vector<Vector3f> &waypoints, float s
         if ( i == finishRaw ) {
             cleanFinish = clean.size();
         }
+        cleanOf[i] = clean.size();
         clean.push_back( raw[i] );
     }
     // Resample every kStep metres along the flat length.
@@ -282,6 +287,10 @@ void RaceOpponents::buildCourse( const std::vector<Vector3f> &waypoints, float s
         if ( i == cleanFinish ) {
             finishAt = total;
         }
+    }
+    waypointDistances.clear();
+    for ( const size_t index : waypointRaw ) {
+        waypointDistances.push_back( cum[Min( cleanOf[index], cum.size() - 1 )] );
     }
     size_t k = 0;
     for ( float s = 0.0f; s <= total; s += kStep ) {
@@ -578,6 +587,116 @@ void RaceOpponents::stop() {
     course.clear();
     curvature.clear();
     bPlayerFinished = false;
+    bSpeedtrapRace = false;
+    playerTrapAverage = 0.0f;
+    eliminatorGates = 0;
+    eliminatorLap = 1;
+    playerOutLap = 0;
+    eliminatedName.clear();
+}
+
+void RaceOpponents::setEliminator( int32_t gatesPerLap ) {
+    eliminatorGates = gatesPerLap;
+    eliminatorLap = 1;
+    playerOutLap = 0;
+}
+
+bool RaceOpponents::isPlayerAlone() const {
+    return std::all_of( racers.begin(), racers.end(), []( const Racer &racer ) { return racer.OutLap > 0; } );
+}
+
+std::string RaceOpponents::takeEliminated() {
+    const std::string name = eliminatedName;
+    eliminatedName.clear();
+    return name;
+}
+
+// The lap's line: once every car but one is over it, that one is out.
+void RaceOpponents::tickEliminator( float raceTime ) {
+    const size_t line = static_cast<size_t>( eliminatorLap * eliminatorGates );
+    if ( playerOutLap > 0 || line >= waypointDistances.size() ) {
+        return;
+    }
+    const float lineDistance = waypointDistances[line];
+    int32_t alive = 1, over = playerDistance >= lineDistance ? 1 : 0;
+    float lastDistance = playerDistance;
+    Racer *pLast = nullptr; // nullptr: the player
+    for ( Racer &racer : racers ) {
+        if ( racer.OutLap > 0 ) {
+            continue;
+        }
+        alive++;
+        over += racer.Distance >= lineDistance ? 1 : 0;
+        if ( racer.Distance < lastDistance ) {
+            lastDistance = racer.Distance;
+            pLast = &racer;
+        }
+    }
+    if ( alive < 2 || over < alive - 1 ) {
+        return;
+    }
+    if ( pLast != nullptr ) {
+        pLast->OutLap = eliminatorLap;
+        pLast->bFinished = true;
+        pullAside( *pLast, raceTime );
+        eliminatedName = pLast->Info.Name;
+    } else {
+        playerOutLap = eliminatorLap;
+        playerFinishTime = raceTime;
+    }
+    OTDU_LOG_INFO( "RaceOpponents: lap %d: %s is out, %d left (%.1f s)\n", eliminatorLap,
+                   pLast != nullptr ? pLast->Info.Name.c_str() : "the player", alive - 1, raceTime );
+    eliminatorLap++;
+}
+
+void RaceOpponents::pullAside( Racer &racer, float raceTime ) const {
+    racer.FinishTime = raceTime;
+    // Out of the way of the cars still racing: the roadside [INF].
+    racer.TargetLateral = racer.Lateral >= 0.0f ? kMaxLateral + 0.5f : -kMaxLateral - 0.5f;
+}
+
+void RaceOpponents::setSpeedtrapRace( bool bEnabled, float referenceSpeed ) {
+    bSpeedtrapRace = bEnabled;
+    playerTrapAverage = 0.0f;
+    for ( Racer &racer : racers ) {
+        racer.TrapSpeeds.clear();
+        std::string line;
+        float sum = 0.0f;
+        // A few files hold no real reference (450 and 600 km/h): three quarters of the car's top speed then.
+        const float top = racer.TopSpeed;
+        const float reference = referenceSpeed > 25.0f && referenceSpeed < 80.0f ? referenceSpeed : 0.75f * top;
+        const float pace = 0.65f + 0.45f * Clamp( racer.Info.Difficulty, 0.0f, 1.0f );
+        const float driver = static_cast<float>( &racer - racers.data() );
+        for ( size_t n = 1; bEnabled && n < waypointDistances.size(); n++ ) {
+            // The same drivers are not equally good at every radar: a fixed spread of 10 % [INF].
+            const float spread = 1.0f + 0.1f * std::sin( 2.4f * driver + 1.7f * static_cast<float>( n ) );
+            racer.TrapSpeeds.push_back( Min( reference * pace * spread, 0.95f * top ) );
+            sum += racer.TrapSpeeds.back();
+            line += ( n > 1 ? " " : "" ) + std::to_string( static_cast<int32_t>( racer.TrapSpeeds.back() * 3.6f + 0.5f ) );
+        }
+        if ( !racer.TrapSpeeds.empty() ) {
+            OTDU_LOG_INFO( "RaceOpponents: %s aims at %.1f km/h over the radars (%s)\n", racer.Info.Name.c_str(),
+                           sum / static_cast<float>( racer.TrapSpeeds.size() ) * 3.6f, line.c_str() );
+        }
+    }
+}
+
+int32_t RaceOpponents::getTrapPlace( int32_t waypoint, float speed ) const {
+    int32_t place = 1;
+    for ( const Racer &racer : racers ) {
+        if ( waypoint >= 1 && waypoint <= static_cast<int32_t>( racer.TrapSpeeds.size() ) ) {
+            place += racer.TrapSpeeds[static_cast<size_t>( waypoint - 1 )] > speed ? 1 : 0;
+        }
+    }
+    return place;
+}
+
+std::vector<Vector3f> RaceOpponents::routeCourse( const std::vector<Vector3f> &waypoints, float startHeading ) {
+    if ( waypoints.size() < 2 ) {
+        return {};
+    }
+    buildCourse( waypoints, startHeading );
+    return course;
 }
 
 float RaceOpponents::projectPlayer( const Vector3f &position, float &outLateral ) const {
@@ -623,6 +742,15 @@ void RaceOpponents::playerFinished( float time ) {
         bPlayerFinished = true;
         playerFinishTime = time;
         playerDistance = Max( playerDistance, finishDistance );
+        // -opponentswin (test): the whole field came in before the player.
+        for ( size_t i = 0; CmdLine::HasArg( "-opponentswin" ) && i < racers.size(); i++ ) {
+            if ( eliminatorGates > 0 ) {
+                playerOutLap = 1;
+            } else if ( !racers[i].bFinished ) {
+                racers[i].bFinished = true;
+                racers[i].FinishTime = time * ( 0.9f + 0.01f * static_cast<float>( i ) );
+            }
+        }
         OTDU_LOG_INFO( "RaceOpponents: the player finishes %d of %d (%.2f s)\n", getPlayerPosition(), getRacerCount(), time );
     }
 }
@@ -633,6 +761,7 @@ void RaceOpponents::tick( float deltaTime, bool bRunning, float raceTime, const 
         return;
     }
     surfaceFn = surface;
+    lastRaceTime = raceTime;
     deltaTime = Clamp( deltaTime, 0.0f, 0.1f );
     // The player's progress on the course.
     const float lastPlayerDistance = playerDistance;
@@ -668,7 +797,7 @@ void RaceOpponents::tick( float deltaTime, bool bRunning, float raceTime, const 
             target = Min( target, profileAt( racer, racer.Distance ) + 2.0f );
             // The catch-up [INF]: up to 12 % slower 80..380 m ahead of the
             // player, up to 8 % faster as far behind (not after the finish).
-            if ( !bPlayerFinished && !racer.bFinished ) {
+            if ( !bPlayerFinished && !racer.bFinished && !bSpeedtrapRace ) {
                 const float gap = racer.Distance - playerDistance;
                 if ( gap > 80.0f ) {
                     target *= 1.0f - 0.12f * Clamp( ( gap - 80.0f ) / 300.0f, 0.0f, 1.0f );
@@ -765,9 +894,7 @@ void RaceOpponents::tick( float deltaTime, bool bRunning, float raceTime, const 
         racer.Distance = Min( maxDistance, racer.Distance + racer.Speed * deltaTime );
         if ( bRunning && !racer.bFinished && racer.Distance >= finishDistance ) {
             racer.bFinished = true;
-            racer.FinishTime = raceTime;
-            // Out of the way of the cars still racing: the roadside [INF].
-            racer.TargetLateral = racer.Lateral >= 0.0f ? kMaxLateral + 0.5f : -kMaxLateral - 0.5f;
+            pullAside( racer, raceTime );
             int32_t place = 1;
             for ( const Racer &other : racers ) {
                 place += &other != &racer && other.bFinished ? 1 : 0;
@@ -801,6 +928,10 @@ void RaceOpponents::tick( float deltaTime, bool bRunning, float raceTime, const 
         racer.Position.y = racer.GroundY;
         racer.Steer = Clamp( std::atan( 2.7f * curvatureAt( racer.Distance ) ), -0.6f, 0.6f );
         racer.Car->animate( deltaTime, racer.Speed * deltaTime, racer.Steer, racer.bBraking, bNight );
+    }
+
+    if ( bRunning && eliminatorGates > 0 && !bPlayerFinished ) {
+        tickEliminator( raceTime );
     }
 
     // Car to car: two cars overlapping on the course move apart across it and
@@ -837,6 +968,9 @@ bool RaceOpponents::resolveCollision( const Vector3f &position, const Vector3f &
     const float playerRadius = 0.5f * width;
     const float playerOffsets[3] = { -( 0.5f * length - playerRadius ), 0.0f, 0.5f * length - playerRadius };
     for ( Racer &racer : racers ) {
+        if ( isGone( racer ) ) {
+            continue;
+        }
         const AiCarStats &stats = racer.Car->getStats();
         const float dx0 = racer.Position.x - position.x, dz0 = racer.Position.z - position.z;
         if ( dx0 * dx0 + dz0 * dz0 > ( 8.0f + stats.Length ) * ( 8.0f + stats.Length ) ||
@@ -893,9 +1027,16 @@ std::vector<RaceOpponents::Standing> RaceOpponents::getStandings() const {
     for ( const Racer &racer : racers ) {
         Standing standing;
         standing.Name = racer.Info.Name;
+        standing.Car = racer.Car->getStats().DisplayName;
         standing.bFinished = racer.bFinished;
-        standing.Time = racer.FinishTime;
+        const float pace = Max( ( racer.Distance - startDistance ) / Max( lastRaceTime, 0.1f ), 0.4f * racer.TopSpeed );
+        standing.Time = racer.bFinished ? racer.FinishTime
+                                        : lastRaceTime + Max( 0.0f, finishDistance - racer.Distance ) / pace;
+        standing.OutLap = racer.OutLap;
         standing.Progress = racer.Distance;
+        for ( const float speed : racer.TrapSpeeds ) {
+            standing.Average += speed / static_cast<float>( racer.TrapSpeeds.size() );
+        }
         standings.push_back( standing );
     }
     Standing player;
@@ -903,7 +1044,22 @@ std::vector<RaceOpponents::Standing> RaceOpponents::getStandings() const {
     player.bFinished = bPlayerFinished;
     player.Time = playerFinishTime;
     player.Progress = playerDistance;
+    player.Average = playerTrapAverage;
+    player.OutLap = playerOutLap;
     standings.push_back( player );
+    if ( eliminatorGates > 0 ) {
+        // Who is still in, by the distance; then who went out last.
+        std::stable_sort( standings.begin(), standings.end(), []( const Standing &a, const Standing &b ) {
+            const int32_t lapA = a.OutLap > 0 ? a.OutLap : INT32_MAX, lapB = b.OutLap > 0 ? b.OutLap : INT32_MAX;
+            return lapA != lapB ? lapA > lapB : a.Progress > b.Progress;
+        } );
+        return standings;
+    }
+    if ( bSpeedtrapRace ) {
+        std::stable_sort( standings.begin(), standings.end(),
+                          []( const Standing &a, const Standing &b ) { return a.Average > b.Average; } );
+        return standings;
+    }
     std::stable_sort( standings.begin(), standings.end(), []( const Standing &a, const Standing &b ) {
         if ( a.bFinished != b.bFinished ) {
             return a.bFinished;
@@ -952,7 +1108,9 @@ bool RaceOpponents::getFollowPose( int32_t index, float behind, Vector3f &outPos
 
 void RaceOpponents::appendPositions( std::vector<Vector3f> &out ) const {
     for ( const Racer &racer : racers ) {
-        out.push_back( racer.Position );
+        if ( !isGone( racer ) ) {
+            out.push_back( racer.Position );
+        }
     }
 }
 
@@ -972,6 +1130,9 @@ void RaceOpponents::draw( EdenRenderer &renderer, const WeatherPreset *pWeather 
         return;
     }
     for ( Racer &racer : racers ) {
+        if ( isGone( racer ) ) {
+            continue;
+        }
         const Matrix4x4f world = racer.Car->pose( racer.Position, racer.Yaw, surfaceFn );
         racer.Car->draw( renderer, world, pWeather );
     }

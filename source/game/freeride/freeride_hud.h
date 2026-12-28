@@ -200,7 +200,26 @@ public:
     // The race position (HUD.vmf /HUD/position: 'open', the cart's mode icon
     // 'race', /:Pos + /:Exp the rank and its ordinal suffix, /:NbPlayers the
     // field) [DATA: the movie's elements]. position <= 0 hides it.
-    void setRacePosition( int32_t position, int32_t racers );
+    // pIcon: the cart's mode icon ("race", "speedtrap") [DATA: its labels].
+    void setRacePosition( int32_t position, int32_t racers, const char *pIcon = "race" );
+    // The two scored challenges (docs/re/race_inventory_mac.md 3), with setRaceHud's Limit for the time left.
+    // Speed: the points to reach in the reference cart (/HUD/ref_score, its 'speed' cart: /:ScoreRef) and the points so
+    // far on the driving gauge (/:Score_driving, the cart the movie widens for cur_gm 'speed') [DATA: the movie].
+    // Speedtrap: the list /HUD/radars - a line per radar (Radar / PosRadar, green 'good' / red 'bad') and the average
+    // (/:Score, /:ScoreUnit) [DATA: the clip; INF: PosRadar is the player's place at that radar, good = top three].
+    struct ScoreHud {
+        enum class eKind { None, Speed, Speedtrap };
+        struct Trap {
+            float SpeedKmh = -1.0f; // -1: not passed yet
+            int32_t Place = 0;
+        };
+        eKind Kind = eKind::None;
+        double Points = 0.0, Goal = 0.0;
+        bool bScoring = false; // speed: fast enough for points now
+        std::vector<Trap> Traps;
+        float AverageKmh = 0.0f;
+    };
+    void setScoreHud( const ScoreHud &score );
     // A checkpoint was passed: its race time, and the gap to the previous
     // lap's time at the same gate when there is one (negative = ahead).
     void showCheckpointPassed( float seconds, bool bHasGap, float gap );
@@ -375,6 +394,10 @@ private:
     int32_t countdownNumber_ = -1;
     bool bViolationGaugeShown_ = false;
     bool bPenaltyGaugeShown_ = false;
+    ScoreHud::eKind scoreHudShown_ = ScoreHud::eKind::None;
+    std::string scoreHudText_;    // what the score texts show (they are written when it changes)
+    int32_t scoreTrapsShown_ = -1;
+    bool bScoringShown_ = false;
     bool bTimeCdShown_ = false;
     bool bTimeCdLow_ = false;     // the hourglass's red 'down' state (the last seconds)
     bool bTimeOutShown_ = false; // the TIME REMAINING banner of the last seconds (one-shot log)

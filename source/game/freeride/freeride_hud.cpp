@@ -1654,6 +1654,99 @@ void FreeRideHud::setPenaltyGauge( bool bVisible, float fill01, float seconds ) 
     }
 }
 
+void FreeRideHud::setScoreHud( const ScoreHud &score ) {
+    static const char *kGauge = "/HUD/gauge_content/gauge";
+    if ( !hud.isLoaded() ) {
+        return;
+    }
+    const auto digits = []( double value ) { // 1 234 567
+        const std::string plain = std::to_string( static_cast<int64_t>( Max( 0.0, value ) ) );
+        std::string out;
+        for ( size_t i = 0; i < plain.size(); i++ ) {
+            out += ( i > 0 && ( plain.size() - i ) % 3 == 0 ? " " : "" ) + std::string( 1, plain[i] );
+        }
+        return out;
+    };
+    if ( score.Kind != scoreHudShown_ ) {
+        if ( scoreHudShown_ == ScoreHud::eKind::Speed ) {
+            hud.setClipVisible( "/HUD/ref_score", false );
+            hud.gotoLabel( kGauge, "close", true );
+        } else if ( scoreHudShown_ == ScoreHud::eKind::Speedtrap ) {
+            hud.setClipVisible( "/HUD/radars", false );
+        }
+        scoreHudShown_ = score.Kind;
+        scoreHudText_.clear();
+        scoreTrapsShown_ = -1;
+        bScoringShown_ = false;
+        // The movie's own switch (the reference cart's kind, the gauge's place); a drive outside a challenge has none.
+        hud.setVariable( "/:cur_gm", score.Kind == ScoreHud::eKind::Speed       ? "speed"
+                                     : score.Kind == ScoreHud::eKind::Speedtrap ? "speedtrap"
+                                                                                : "" );
+        if ( score.Kind == ScoreHud::eKind::Speed ) {
+            hud.setVariable( "/:ScoreRef", digits( score.Goal ) );
+            hud.setClipVisible( "/HUD/ref_score", true );
+            hud.gotoLabel( "/HUD/ref_score", "open", true );
+            hud.setVariableBool( "/:isNoCursor", false );
+            hud.setClipVisible( "/HUD/gauge_content", true );
+            hud.setClipVisible( kGauge, true );
+            hud.setClipVisible( "/HUD/gauge_content/gauge2", false );
+            hud.gotoLabel( kGauge, "open", true );
+            hud.gotoLabel( "/HUD/gauge_content/gauge/content/ic", "driving", false );
+            hud.gotoLabel( "/HUD/gauge_content/gauge/content/bar", "driving", false );
+        } else if ( score.Kind == ScoreHud::eKind::Speedtrap ) {
+            hud.setClipVisible( "/HUD/radars", true );
+            hud.gotoLabel( "/HUD/radars", "open", true );
+            hud.setVariableNumber( "/:NbRadars", static_cast<double>( score.Traps.size() ) );
+        }
+        OTDU_LOG_INFO( "FreeRideHud: score HUD %s\n", score.Kind == ScoreHud::eKind::Speed       ? "speed"
+                                                      : score.Kind == ScoreHud::eKind::Speedtrap ? "speedtrap"
+                                                                                                 : "closed" );
+    }
+    if ( score.Kind == ScoreHud::eKind::Speed ) {
+        const std::string text = digits( score.Points );
+        if ( text != scoreHudText_ ) {
+            scoreHudText_ = text;
+            hud.setVariable( "/:Score_driving", text );
+            const float fill = static_cast<float>( Clamp( score.Points / Max( score.Goal, 1.0 ), 0.0, 1.0 ) );
+            hud.gotoFrame( "/HUD/gauge_content/gauge/content", static_cast<uint32_t>( fill * 999.0f + 0.5f ), false );
+        }
+        if ( score.bScoring != bScoringShown_ ) { // the gauge glows while the speed scores
+            bScoringShown_ = score.bScoring;
+            hud.gotoLabel( "/HUD/gauge_content/gauge/content/shine", score.bScoring ? "green" : "default", false );
+        }
+    } else if ( score.Kind == ScoreHud::eKind::Speedtrap ) {
+        int32_t passed = 0;
+        for ( const ScoreHud::Trap &trap : score.Traps ) {
+            passed += trap.SpeedKmh >= 0.0f ? 1 : 0;
+        }
+        for ( size_t n = 0; n < 8; n++ ) { // eight lines are drawn in the movie
+            const std::string row = "/HUD/radars/" + std::to_string( n + 1 );
+            const bool bUsed = n < score.Traps.size();
+            hud.setClipVisible( row, bUsed );
+            if ( !bUsed || passed == scoreTrapsShown_ ) {
+                continue;
+            }
+            const ScoreHud::Trap &trap = score.Traps[n];
+            const bool bPassed = trap.SpeedKmh >= 0.0f;
+            char text[24];
+            snprintf( text, sizeof( text ), "%.0f", SpeedForDisplay( trap.SpeedKmh ) );
+            hud.setVariable( row + ":Radar", bPassed ? text : "--" );
+            hud.setVariable( row + ":PosRadar", bPassed && trap.Place > 0 ? std::to_string( trap.Place ) : "" );
+            hud.gotoLabel( row, !bPassed ? "default" : trap.Place <= 3 ? "good" : "bad", false );
+        }
+        if ( passed != scoreTrapsShown_ ) {
+            char text[24];
+            snprintf( text, sizeof( text ), "%.1f", SpeedForDisplay( score.AverageKmh ) );
+            hud.setVariable( "/:Score", passed > 0 ? text : "--" );
+            hud.setVariable( "/:ScoreUnit", SpeedUnitLabel() );
+            if ( scoreTrapsShown_ >= 0 ) {
+                hud.gotoLabel( "/HUD/radars", "modif_average", true );
+            }
+            scoreTrapsShown_ = passed;
+        }
+    }
+}
+
 void FreeRideHud::setRaceTimer( bool bVisible, float seconds, int32_t checkpoint, int32_t count ) {
     if ( !bVisible ) {
         bRaceTimerShown_ = false;
@@ -1852,7 +1945,7 @@ void FreeRideHud::setRaceHud( const RaceHud &race ) {
     }
 }
 
-void FreeRideHud::setRacePosition( int32_t position, int32_t racers ) {
+void FreeRideHud::setRacePosition( int32_t position, int32_t racers, const char *pIcon ) {
     if ( !hud.isLoaded() || hud.findClip( "/HUD/position" ) == nullptr ) {
         return;
     }
@@ -1867,7 +1960,7 @@ void FreeRideHud::setRacePosition( int32_t position, int32_t racers ) {
     if ( racePositionShown_ <= 0 ) {
         hud.setClipVisible( "/HUD/position", true );
         hud.gotoLabel( "/HUD/position", "open", true );
-        hud.gotoLabel( "/HUD/position/cart/ic", "race", false );
+        hud.gotoLabel( "/HUD/position/cart/ic", pIcon, false );
         // The position takes the timer's slot (top right): /HUD/time plays its
         // own 'down' (f40) below it [DATA: the labels; INF: the pairing].
         if ( bRaceHudShown_ && hud.findClip( "/HUD/time" ) != nullptr ) {

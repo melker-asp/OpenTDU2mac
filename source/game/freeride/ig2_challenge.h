@@ -98,10 +98,17 @@ public:
     // suffixes of the championship files and their titles].
     enum eMode : int32_t { ModeTimeAttack = 0, ModeSpeedtrap = 1, ModeRace = 3, ModeSpeed = 10 };
     inline int32_t getMode() const { return static_cast<int32_t>( getValue( "gmth" ) ); }
+    // A race on a circuit with no lap count is an eliminator: the last car of every lap is out, until one is left
+    // (DBLoc 2238, 6979) - as many laps as there are opponents [DATA: the 16 files titled "Eliminator: ..." all have
+    // nblp 0; the one other, CHB3A04R "Race: Kawailoa forest", differs from them in nothing but its title].
+    inline bool isEliminator() const { return getMode() == ModeRace && isCircuit() && getValue( "nblp", 1 ) == 0; }
     // lcpi 0: a circuit of nblp laps (the gates loop back to the start line);
     // 1: point to point [INF: from the course geometry, docs/re/licenses_spec.md 5].
     inline bool isCircuit() const { return getValue( "lcpi", 1 ) == 0; }
     inline int32_t getLaps() const {
+        if ( isEliminator() ) {
+            return static_cast<int32_t>( Clamp<int64_t>( getValue( "NbIA", 7 ), 1, 7 ) );
+        }
         return isCircuit() ? static_cast<int32_t>( Max<int64_t>( 1, getValue( "nblp", 1 ) ) ) : 1;
     }
     // The localized name / description (dbna / dbd1), empty when absent.
