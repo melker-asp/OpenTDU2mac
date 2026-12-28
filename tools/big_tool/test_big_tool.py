@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Tests for otdu2_big_tool, with small made-up archives (no game data).
+
+    python3 tools/big_tool/test_big_tool.py build/bin/otdu2_big_tool
+
+The .map / .big bytes are laid out here by hand from docs/re/bigfile_spec.md,
+without the C++ reader or writer, so a layout mistake does not cancel out. They
+prove that the tool follows that description, not that the description is right.
+Standard library only.
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = None
+KEY = bytes([0xD7, 0xA8, 0xE2, 0xD4])
+MASK = (1 << 64) - 1
+
+
+def path_hash(path):
+    """Bit by bit version of the hash (the tool uses a table)."""
+    value = 0xFAC432B10CD5E44A
+    for byte in path.encode():
+        top = (value >> 56) << 56
+        for _ in range(8):
+            top = ((top << 1) ^ (0x0060034000F0D50B if top >> 63 else 0)) & MASK
+        value = (((value << 8) | byte) & MASK) ^ top
+    return ((value & 0xFFFFFFFF) << 32) | (value >> 32)
+
+
+def mask(data):
+    return bytes(b ^ KEY[i % 4] for i, b in enumerate(data))
+
+
+def make_map(entries, big_endian=True, x360=False, count=None, num_hashes=None):
+    """entries: list of (hash, size, offset)."""
+    e = ">" if big_endian else "<"
+    names = ["ARRAY_OF_File", "BigfileOffset", "CompressedSize", "Directory", "File", "Files",
+             "Hashcodes", "OBJECT", "SINT32", "SINT64", "Size", "UINT64", "UncompressedSize",
+             "Version"]
+    pool, at = b"", {}
+    for name in names:
+        at[name] = len(pool)
+        pool += name.encode() + b"\0"
+    pool += b"A" * (-(28 + len(pool)) % 8)
+
+    def record(type_word, name):
+        return struct.pack(e + "II", type_word, at[name])
+
+    def field(type_index, name, array=False):
+        word = type_index * 2 | (0x80000000 if array else 0)
+        # little endian files store the two words of a field record swapped
+        return struct.pack(e + "II", word, at[name]) if big_endian else \
+            struct.pack(e + "II", at[name], word)
+
+    # 0 SINT32, 1 SINT64, 2 UINT64, 3.. File, then Directory
+    types = record(0x00020004, "SINT32") + record(0x00040005, "SINT64") + record(0x00040009, "UINT64")
+    if x360:
+        types += record(6 << 16 | 0x30, "File") + field(0, "UncompressedSize") + \
+            field(0, "CompressedSize") + field(0, "BigfileOffset")
+        root = 7
+    else:
+        types += record(6 << 16 | 0x20, "File") + field(0, "Size") + field(1, "BigfileOffset")
+        root = 6
+    types += record(10 << 16 | 0x30, "Directory") + field(0, "Version") + \
+        field(2, "Hashcodes", True) + field(3, "Files", True)
+
+    n = len(entries) if count is None else count
+    nh = n if num_hashes is None else num_hashes
+    data = struct.pack(e + "5I", 0, nh, 24, n, 24 + 8 * len(entries)) + b"AAAA"
+    data += b"".join(struct.pack(e + "Q", h) for h, _, _ in entries)
+    if x360:
+        data += b"".join(struct.pack(e + "III", s, s, o) for _, s, o in entries)
+    else:
+        data += b"".join(struct.pack(e + "Iq", s, o) for _, s, o in entries)
+    types_at = 28 + len(pool)
+    header = b"XMBF\x01\x01\0\0" + struct.pack(
+        e + "5I", 28, types_at, types_at + len(types), 0, root * 2)
+    return header + pool + types + data
+
+
+def make_bank(size, stated=None):
+    head = struct.pack("<II4s", 0x40, 0, b"KNAB") + bytes(12) + struct.pack("<I", stated or size)
+    return head + bytes((i * 7) & 0xFF for i in range(size - len(head)))
+
+
+class BigToolTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.big = self.dir / "a.big"
+        self.map = self.dir / "a.map"
+        self.out = self.dir / "out"
+        self.names = self.dir / "names.txt"
+
+    def run_tool(self, *args):
+        result = subprocess.run([TOOL, *map(str, args)], capture_output=True, text=True, timeout=60)
+        self.assertIn(result.returncode, (0, 1, 2), "crashed: %r" % result)
+        return result
+
+    def build(self, files, gap=0, **options):
+        """files: {path: payload}; 'gap' bytes between payloads shift the alignment."""
+        blob, entries = b"", []
+        for path, payload in files.items():
+            blob += b"\xEE" * gap
+            entries.append((path_hash(path), len(payload), len(blob)))
+            blob += mask(payload)
+        entries.sort()
+        self.big.write_bytes(blob)
+        self.map.write_bytes(make_map(entries, **options))
+        self.names.write_text("\n".join(files) + "\n")
+        return entries
+
+    def files(self):
+        return {"euro/bnk/car.bnk": make_bank(301), "euro/bnk/keys.xmb": b"XMBF" + bytes(33),
+                "euro/bnk/empty.txt": b"", "euro/bnk/big.bin": os.urandom(2_500_001)}
+
+    def snapshot(self):
+        return {str(p.relative_to(self.dir)): p.is_symlink() or p.is_dir() or p.read_bytes()
+                for p in self.dir.rglob("*")}
+
+    def assert_fails(self, result, text):
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn(text, result.stdout + result.stderr)
+
+    # --- good archives ---
+
+    def test_known_hash(self):
+        # The one published pair, computed by the tool and not only by this file.
+        path = "euro/bnk/avatar/avatar_face_fx.bnk"
+        self.assertEqual(path_hash(path), 0x29EB451710E98BEA)
+        self.big.write_bytes(mask(b"hello"))
+        self.map.write_bytes(make_map([(0x29EB451710E98BEA, 5, 0)]))
+        for spelling in (path, "Euro\\Bnk\\Avatar\\AVATAR_FACE_FX.BNK", "./" + path, "/" + path):
+            self.names.write_text(spelling + "\n")
+            self.assertIn(path, self.run_tool("list", self.big, "-names", self.names).stdout)
+
+    def test_round_trip(self):
+        for big_endian in (True, False):
+            for gap in (0, 1, 3):
+                with self.subTest(big_endian=big_endian, gap=gap):
+                    files = self.files()
+                    self.build(files, gap=gap, big_endian=big_endian)
+                    before = self.big.read_bytes(), self.map.read_bytes()
+                    verify = self.run_tool("verify", self.map)
+                    self.assertEqual(verify.returncode, 0, verify)
+                    self.assertIn("1 banks (KNAB), 1 XMB", verify.stdout)
+                    listing = self.run_tool("list", self.big, "-names", self.names)
+                    self.assertIn("4 files, 4 with a known name", listing.stdout)
+                    out = self.dir / ("out%d%d" % (big_endian, gap))
+                    result = self.run_tool("extract", self.big, out, "-all", "-names", self.names)
+                    self.assertEqual(result.returncode, 0, result)
+                    for path, payload in files.items():
+                        self.assertEqual((out / path).read_bytes(), payload, path)
+                    self.assertEqual(sum(p.is_file() for p in out.rglob("*")), len(files))
+                    self.assertEqual((self.big.read_bytes(), self.map.read_bytes()), before)
+
+    def test_only_and_unknown_names(self):
+        entries = self.build(self.files())
+        unknown = "%016X" % path_hash("euro/bnk/keys.xmb")
+        result = self.run_tool("extract", self.big, self.out, "-only", "Euro\\Bnk\\car.bnk",
+                               "-only", unknown)
+        self.assertEqual(result.returncode, 0, result)
+        found = sorted(str(p.relative_to(self.out).as_posix()) for p in self.out.rglob("*") if p.is_file())
+        self.assertEqual(found, ["__unknown/%s.bin" % unknown, "euro/bnk/car.bnk"])
+        self.assertEqual(len(entries), 4)
+        self.assert_fails(self.run_tool("extract", self.big, self.out, "-only", "no/such.bnk"),
+                          "is not in the archive")
+
+    def test_name_list_with_hashes(self):
+        self.build(self.files())
+        self.names.write_text('%016X "euro/bnk/car.bnk"\n0000000000000001 "euro/bnk/keys.xmb"\n'
+                              % path_hash("euro/bnk/car.bnk"))
+        result = self.run_tool("list", self.big, "-names", self.names)
+        self.assertIn("1 with a known name", result.stdout)
+        self.assertIn("1 names ignored", result.stderr)
+
+    def test_empty_archive(self):
+        self.build({})
+        self.assertEqual(self.run_tool("verify", self.big).returncode, 0)
+
+    # --- broken archives ---
+
+    def test_wrong_magic(self):
+        self.build(self.files())
+        self.map.write_bytes(b"NOPE" + self.map.read_bytes()[4:])
+        for command in (["list", self.big], ["verify", self.big], ["extract", self.big, self.out, "-all"]):
+            self.assert_fails(self.run_tool(*command), "wrong magic")
+
+    def test_map_truncated_at_every_byte(self):
+        self.build({"a/b.bnk": make_bank(64), "a/c.bnk": make_bank(80)})
+        data = self.map.read_bytes()
+        for length in range(len(data)):
+            self.map.write_bytes(data[:length])
+            self.assertEqual(self.run_tool("verify", self.big).returncode, 1, length)
+
+    def test_map_random_damage_never_crashes(self):
+        import random
+        rng = random.Random(1)
+        self.build({"a/b.bnk": make_bank(64), "a/c.bnk": make_bank(80)})
+        data = self.map.read_bytes()
+        for _ in range(400):
+            broken = bytearray(data)
+            for _ in range(rng.randint(1, 6)):
+                broken[rng.randrange(4, len(broken))] = rng.choice((0, 1, 0x7F, 0x80, 0xFF, rng.randrange(256)))
+            self.map.write_bytes(broken)
+            self.run_tool("verify", self.big)  # any clean exit code
+
+    def test_big_truncated(self):
+        files = self.files()
+        self.build(files)
+        self.big.write_bytes(self.big.read_bytes()[:-1])
+        self.assert_fails(self.run_tool("verify", self.big), "outside of the archive")
+        result = self.run_tool("extract", self.big, self.out, "-all", "-names", self.names)
+        self.assert_fails(result, "outside of the archive")
+        self.assertIn("3 extracted, 1 failed", result.stdout)
+        self.assertFalse((self.out / "euro/bnk/big.bin").exists())
+        self.assertEqual((self.out / "euro/bnk/car.bnk").read_bytes(), files["euro/bnk/car.bnk"])
+
+    def test_missing_big_or_map(self):
+        self.build(self.files())
+        self.map.unlink()
+        self.assert_fails(self.run_tool("verify", self.big), "cannot open the index")
+        self.build(self.files())
+        self.big.unlink()
+        self.assert_fails(self.run_tool("verify", self.map), "cannot open the archive")
+
+    def test_entries_outside(self):
+        self.big.write_bytes(bytes(100))
+        for size, offset in ((101, 0), (1, 100), (10, 95), (0xFFFFFFFF, 50), (1, 1 << 40), (1, -1),
+                             (16, -8), (0xFFFFFFFF, (1 << 63) - 1)):
+            with self.subTest(size=size, offset=offset):
+                self.map.write_bytes(make_map([(1, size, offset)]))
+                self.assert_fails(self.run_tool("verify", self.big), "outside of the archive")
+                self.assert_fails(self.run_tool("extract", self.big, self.out, "-all"),
+                                  "outside of the archive")
+                self.assertFalse([p for p in self.out.rglob("*") if p.is_file()])
+
+    def test_bad_counts(self):
+        self.big.write_bytes(bytes(100))
+        for count in (2, 0x10000000, 0x20000000, 0x80000000, 0xFFFFFFFF):
+            self.map.write_bytes(make_map([(1, 1, 0)], count=count))
+            self.assert_fails(self.run_tool("verify", self.big), "tables do not fit")
+        self.map.write_bytes(make_map([(1, 1, 0), (2, 1, 1)], num_hashes=1))
+        self.assert_fails(self.run_tool("verify", self.big), "1 hashes, 2 files")
+
+    def test_overlap_duplicate_and_bank_size(self):
+        self.big.write_bytes(bytes(100))
+        self.map.write_bytes(make_map([(1, 20, 0), (2, 20, 10)]))
+        self.assert_fails(self.run_tool("verify", self.big), "overlaps another entry")
+        self.map.write_bytes(make_map([(1, 20, 0), (1, 20, 40)]))
+        self.assert_fails(self.run_tool("verify", self.big), "duplicate hash")
+        self.build({"a.bnk": make_bank(64, stated=65)})
+        self.assert_fails(self.run_tool("verify", self.big), "states another size")
+
+    def test_x360_archive_is_refused(self):
+        self.build(self.files(), x360=True)
+        self.assert_fails(self.run_tool("verify", self.big), "Xbox 360 archive")
+
+    # --- extract stays inside the output folder ---
+
+    def test_unsafe_names(self):
+        for name in ("../evil.bnk", "a/../../evil.bnk", "a/..", "..", "a//b.bnk", "c:/evil.bnk",
+                     "a/b.bnk:stream", "a/./b", "a/b.", "a/... /b", "a/\x01b"):
+            with self.subTest(name=name):
+                self.build({name: b"evil"})
+                before = self.snapshot()
+                for option in (["-all", "-names", self.names], ["-only", name]):
+                    self.assert_fails(self.run_tool("extract", self.big, self.out, *option), "unsafe name")
+                after = self.snapshot()
+                after.pop("out")
+                before.pop("out", None)
+                self.assertEqual(after, before)
+
+    def test_absolute_name_lands_inside(self):
+        # A leading slash is not part of a game path: it is dropped, like the game's own lookups.
+        target = self.dir / "abs.bnk"
+        self.build({target.as_posix().lower().lstrip("/"): b"data"})
+        self.run_tool("extract", self.big, self.out, "-only", target.as_posix())
+        self.assertFalse(target.exists())
+        self.assertEqual(len([p for p in self.out.rglob("*") if p.is_file()]), 1)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_symlinks_are_not_followed(self):
+        outside = self.dir / "outside"
+        outside.mkdir()
+        self.build({"link/evil.bnk": b"evil", "file.bnk": b"evil"})
+        self.out.mkdir()
+        (self.out / "link").symlink_to(outside)
+        (self.out / "file.bnk").symlink_to(outside / "file.bnk")  # dangling
+        result = self.run_tool("extract", self.big, self.out, "-all", "-names", self.names)
+        self.assert_fails(result, "0 extracted, 2 failed")
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_never_overwrites(self):
+        self.build({"a/b.bnk": b"new"})
+        (self.out / "a").mkdir(parents=True)
+        (self.out / "a/b.bnk").write_bytes(b"old")
+        self.assert_fails(self.run_tool("extract", self.big, self.out, "-only", "a/b.bnk"), "already exists")
+        self.assertEqual((self.out / "a/b.bnk").read_bytes(), b"old")
+
+    def test_usage(self):
+        self.build(self.files())
+        for args in ([], ["list"], ["nope", self.big], ["extract", self.big], ["extract", self.big, self.out],
+                     ["extract", self.big, self.out, "-all", "-only", "x"], ["list", self.big, "-names"]):
+            self.assertEqual(self.run_tool(*args).returncode, 2, args)
+        self.assertFalse(self.out.exists())
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    TOOL = str(Path(sys.argv.pop(1)).resolve())
+    unittest.main()
