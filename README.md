@@ -77,7 +77,8 @@ Requirements:
 * Xcode Command Line Tools: `xcode-select --install`
 * CMake ≥ 3.24 and Ninja: `brew install cmake ninja`
 * The **LunarG Vulkan SDK** (provides MoltenVK): <https://vulkan.lunarg.com/sdk/home#mac>. It can simply be
-  unpacked into `~/VulkanSDK/<version>`; the build script and the game find it there.
+  unpacked into `~/VulkanSDK/<version>`; the build script and the game find it there. Homebrew works too:
+  `brew install vulkan-loader molten-vk` (the build script still prints its "Vulkan SDK not found" warning).
 * Network access for the first `cmake` run: SDL3, volk, Vulkan-Headers, VMA, Jolt Physics, Dear ImGui and stb
   are fetched with `FetchContent`.
 
@@ -414,6 +415,7 @@ source/
   tdu_instance.* main loop, services, game mode switching
 third_party/dxvk DXVK's DXSO compiler (zlib licence), adapted (see OpenTDU)
 tools/           otdu2_bnk_tool (list/extract/pack/roundtrip/decrypt/xmb), otdu2_sob_tool (dump + SPIR-V translation),
+                 otdu2_big_tool (list/extract/verify the retail bigfile_EU_*.big archives, docs/re/bigfile_spec.md),
                  otdu2_cine_tool (cutscene .cin/.sce dump + manifest: shots, cameras, scene origins,
                  resolved assets / characters / voicelines / story placements),
                  otdu2_launcher (the GUI launcher: .iso install, changelog updater, player name, watermark)
@@ -423,6 +425,8 @@ docs/            file formats (docs/formats.md) and reverse-engineering notes (d
 Tools:
 
 ```sh
+./build/bin/otdu2_big_tool verify  "/path/to/Test Drive Unlimited 2/bigfile_EU_1.big"
+./build/bin/otdu2_big_tool extract "/path/to/Test Drive Unlimited 2/bigfile_EU_5.big" out/ -only euro/bnk/vehicules/high/agera.bnk
 ./build/bin/otdu2_bnk_tool list    Euro/Bnk/Vehicules/High/california.bnk
 ./build/bin/otdu2_bnk_tool extract Euro/Bnk/FrontEnd/HiRes/main.bnk out/
 ./build/bin/otdu2_bnk_tool decrypt Euro/Bnk/Database/db_data.cpr db_data.xmb

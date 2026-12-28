@@ -9,6 +9,10 @@ Names are hashed with `TestDriveConcatToString8` (same as TDU1): uppercase chara
 slots (`GetIdentifier64bit` in `shared.h`). Names of 8 characters or less are recoverable
 (`IdentifierToString`), longer names are lossy (e.g. `BUMP_F_HR` shows as `?UMP_F_H`).
 
+## BIG + MAP (bigfiles)
+
+The retail archives that hold the banks: `docs/re/bigfile_spec.md`. The game itself still needs the unpacked layout.
+
 ## BNK (banks)
 
 * `KNAB` magic at +8, TDU1-like header (0x40 bytes), absolute section offsets.

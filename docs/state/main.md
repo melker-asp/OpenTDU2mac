@@ -4,6 +4,38 @@ One directory, one repo, one agent at a time (`WORKSPACES.md`): **every agent
 appends its entry at the top of this file**, newest first, in the
 
 
+## Session 2026-12-28, macOS build + the retail bigfiles (`mac/bygge`, `mac/big-arkiv`, fork melker-asp)
+
+Task: make the port build and start on an Apple M2 (8 GB, macOS 27.2, Apple clang 21), and start on a reader for
+the retail `.big` archives.
+
+### What changed
+- `source/pch.h` - `#include <cfloat>`: `FLT_MAX` was used in eight files without its header and Apple clang's
+  libc++ does not pull it in. The only change the macOS build needed.
+- `source/filesystem/big_archive.{h,cpp}` (new) - reads one entry of a `.big` / `.map` pair, no `GSFile` dependency.
+- `tools/big_tool/` (new) - `otdu2_big_tool list | extract | verify` and its tests. Format: `docs/re/bigfile_spec.md`.
+
+### Verified
+- `./build_macos.sh` from an empty `build/`: 807 steps, 0 errors, 2 min 47 s.
+- Without game data: exit 1 and "Could not find the TDU2 game folder (a folder containing Euro/Bnk)", no crash.
+- With a folder that only holds an empty `Euro/Bnk`, `-exitframe 60`: MoltenVK device, swapchain, 60 frames, exit 0.
+- `python3 tools/big_tool/test_big_tool.py build/bin/otdu2_big_tool`: all pass, also on an ASan + UBSan build.
+- `otdu2_big_tool verify` on the five Steam archives: 10,659 entries, 8,895 banks, 0 errors, 0 bytes uncovered.
+- 36 extracted files (21 MB) read by `otdu2_bnk_tool`: 24 banks (404 entries), 4 XMB, 3 CPR, 1 WAV, 1 INI, 3 BIN. 19
+  banks round-trip byte-identical; the other 5 round-trip their entries, the writer pads 2 KB more.
+
+### Ruled out (with the test that ruled it out)
+- The PC record `{ int32 size; int64 offset }` from the public description: the retail type table says
+  `{ UncompressedSize; CompressedSize; BigfileOffset }`, with `CompressedSize` 0 in all 10,659 entries.
+- A payload key running from the start of the file: 987 banks recognised in `bigfile_EU_1`, 3,621 with a restart.
+
+### Not done / next
+- The game does not read the archives yet and was not run with game data on macOS. Next: `GSFile::loadFile` in
+  `source/filesystem/gs_file.cpp` falls back to `BigArchive::findPath` when no loose file exists.
+- `docs/re/tdu1_physics_recon.md` always shows as modified after a clone: the committed file has two CRLF lines and
+  `.gitattributes` asks for LF. `git add --renormalize` on that one file fixes it; left alone here.
+- `tools_probe/status_report.py --check` already failed on `PROGRESS.md` before this session (free text statuses).
+
 ## Session 2026-12-27, interior dual dial (`main`)
 
 Owner: *"in 1 of the camera views there's meant to be like a dual dial that doesn't seem to be working properly and doesn't show any dial just 2 random strips please can you fix this thanks."* (No build id given; reproduced on build 514.)
