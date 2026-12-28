@@ -486,6 +486,12 @@ bool GMFirstWalkMode::wasAccessoriesLeftPressed() const {
             return true;
         }
     }
+#if defined( __APPLE__ )
+    // The laptop key (J), or the one the player chose: the one the tip names.
+    if ( gpInput->wasPressed( eInputAction::IA_AccessoriesLeft ) ) {
+        return true;
+    }
+#endif
     return gpInput->wasPressed( eInputAction::IA_MenuLeft ) && !gpInput->isDown( eInputAction::IA_AvatarLeft );
 }
 
