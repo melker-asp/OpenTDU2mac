@@ -337,6 +337,12 @@ void MapScreen::open() {
     PlayFirstLabel( player, kOpenLabels, sizeof( kOpenLabels ) / sizeof( kOpenLabels[0] ), "open" );
 }
 
+void MapScreen::openFinaleCredits() {
+    open();
+    bFinaleCredits = bOpen;
+    finaleTimer = 0.0f;
+}
+
 void MapScreen::openContest( const ContestInfo &info ) {
     open();
     contest = info;
@@ -510,6 +516,7 @@ void MapScreen::close() {
     }
     PlayFirstLabel( player, kCloseLabels, sizeof( kCloseLabels ) / sizeof( kCloseLabels[0] ), "close" );
     bClosing = true;
+    bFinaleCredits = false;
     closeTimer = kCloseDuration;
 }
 
@@ -531,6 +538,18 @@ void MapScreen::tick( float deltaTime ) {
         if ( creditsY < creditsEndY ) {
             player.invoke( "/credits", "Close", {} );
             closeCreditsState();
+        }
+    }
+    if ( bFinaleCredits && !bClosing ) {
+        if ( openTicks == 80 ) {
+            openCredits(); // once the open animation has run (as -mapcredits)
+        }
+        finaleTimer = bCreditsOpen && bCreditsBuilt ? 0.0f : finaleTimer + deltaTime;
+        if ( finaleTimer > 5.0f ) {
+            OTDU_LOG_WARN( "MapScreen: no credits roll, back to the drive\n" );
+            if ( !onBack() ) {
+                close();
+            }
         }
     }
     // Tabs: LB / RB (keyboard Q / E) call the tab row's own Move('left' /
@@ -1943,6 +1962,10 @@ void MapScreen::closeCreditsState() {
     PlayFirstLabel( player, kOpenLabels, sizeof( kOpenLabels ) / sizeof( kOpenLabels[0] ), "open" );
     buildSpots();
     bCreditsOpen = false;
+    OTDU_LOG_INFO( "MapScreen: credits closed\n" );
+    if ( bFinaleCredits ) {
+        close();
+    }
 }
 
 void MapScreen::openCredits() {

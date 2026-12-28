@@ -90,6 +90,9 @@ public:
     // showing and returns true (the screen stays); false when the caller should
     // close the map.
     bool onBack();
+    // The end of the game: the screen opens straight on the credits roll and
+    // closes with it.
+    void openFinaleCredits();
     inline bool isCreditsOpen() const { return bCreditsOpen; }
     void draw( Renderer2D &renderer );
 
@@ -548,6 +551,8 @@ private:
     // FrontEnd/AllRes/credits.txt into clones of scroll/title0 and scroll/txt0.
     bool bCreditsOpen = false;
     bool bCreditsRequested = false;
+    bool bFinaleCredits = false; // openFinaleCredits: the screen closes with the roll
+    float finaleTimer = 0.0f;    // without a roll on screen
     bool bCreditsBuilt = false;
     float creditsY = 0.0f;
     float creditsEndY = 0.0f;

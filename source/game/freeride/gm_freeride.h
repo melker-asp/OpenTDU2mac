@@ -248,6 +248,10 @@ private:
     int32_t testCarOverride = -1;
     std::string pendingStartTest, pendingOpenSchool, pendingQuest;
     int32_t questFrames = 0;
+    bool bPendingCredits = false; // the game was just won: the credits roll once the drive is up
+    int32_t creditsFrames = 0;
+    // The cup scene (cup_win.bnk) of a cup just completed.
+    void playCupScene( const LicenseInfo &cup );
     int32_t pendingFrames = 0;
     // The car's dynamic dirt / mud / water state (CarDirt): driven in
     // tickSurfaceFx, applied to the paint by CinematicCar::applySurfaceState,

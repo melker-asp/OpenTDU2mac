@@ -446,6 +446,7 @@ bool GMFreeRide::enter( TestDriveGameInstance *pInstance ) {
         pendingStartTest = handoff.StartTest;
         pendingOpenSchool = handoff.OpenSchoolTest;
         pendingQuest = handoff.StartQuest;
+        bPendingCredits = handoff.bCredits;
         bJaneArmed = pendingQuest.empty(); // the car stands on the start gate after the intro: the quest starts, not the scene again
         handoff = StoryHandoff();
     }
@@ -4075,6 +4076,43 @@ void GMFreeRide::playDuelScene( const DuelSpot &duel, const char *pKind, const V
     pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
 }
 
+void GMFreeRide::playCupScene( const LicenseInfo &cup ) {
+    // CINE kind 0x2d (0xd5f26f the cinematic, 0xd61131 the bank and the spot): Ibiza's cup, Hawaii's first
+    // cup, Hawaii's second cup = the end of the game [CODE]. Positions of the spots [DATA: spots.bin].
+    struct CupScene {
+        const char *pCinematic, *pExterior, *pCarActor;
+        float X, Z;
+    };
+    static const CupScene kIbiza = { "C_WIN_CUP_1", "ecd_ferr", "CIN_CAR_IBI_01", 21796.0f, 24188.0f };
+    static const CupScene kHawaii1 = { "C_WIN_CUP_2", "eph_l5y", "CIN_CAR_HAW_01", 41513.0f, 19129.0f };
+    static const CupScene kHawaii2 = { "C_WIN_GAME", "etun_h", "CIN_CAR_HAW_02", 61749.0f, 44748.0f };
+    const bool bGameWon = cup.Island == 1 && cup.Order == 2;
+    const CupScene &scene = cup.Island == 0 ? kIbiza : bGameWon ? kHawaii2 : kHawaii1;
+    CinViewerRequest &request = GetCinViewerRequest();
+    request = CinViewerRequest();
+    request.Bank = "scenarics/cinematics/cups/cup_win.bnk";
+    request.Cinematic = scene.pCinematic;
+    request.Next = eGameMode::GM_FreeRide;
+    request.bFromStory = true;
+    request.Island = cup.Island == 0 ? "ibiza" : "hawai";
+    request.ExteriorPrefix = scene.pExterior;
+    request.PickX = scene.X;
+    request.PickZ = scene.Z;
+    request.CarActor = scene.pCarActor;
+    // The drive goes on where the last race ended [INF].
+    const Vector3f forward = carWorld.transformVector( Vector3f( 0.0f, 0.0f, 1.0f ) );
+    request.bReturnAt = true;
+    request.ReturnPosition = carWorld.getTranslation();
+    request.ReturnYaw = std::atan2( forward.x, forward.z );
+    // The credits: C_GENERIQUE's bank (scenarics/cinematics/intro/generique) is not in the PC archives, so the
+    // game's other credits, the map screen's roll, follow C_WIN_GAME [INF: nothing that requests them was found].
+    request.bCredits = bGameWon;
+    hud.closeEnterSpot();
+    hud.closeGoal();
+    OTDU_LOG_INFO( "FREERIDE: cup '%s' won -> %s\n", cup.Name.c_str(), scene.pCinematic );
+    pGameInstance->setNextGameMode( eGameMode::GM_CinViewer );
+}
+
 void GMFreeRide::startDuel( const DuelSpot &duel ) {
     pActiveDuel = &duel;
     std::string file = duel.File;
@@ -4461,6 +4499,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
         if ( pRaceChampionship != nullptr && !racePoints.empty() && bFinishedLine ) {
             GetPlayerProfile().ChampRacePoints[test] = racePoints;
         }
+        const LicenseInfo *pCupWon = nullptr;
         if ( result == LicenseTest::eResult::Passed || bChampFinish ) {
             PlayerProfile &profile = GetPlayerProfile();
             auto best = profile.PassedTests.find( test );
@@ -4521,6 +4560,7 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                         }
                     }
                     if ( ChampionshipFamily( *pChampionship ) == "cup" ) {
+                        pCupWon = pChampionship;
                         AwardSkillEvent( ( std::string( "RACING_CUP_" ) + ( pChampionship->Island == 0 ? "IBIZA" : "HAWAI" ) +
                                            std::to_string( Max( 1, pChampionship->Order ) ) ).c_str() );
                     }
@@ -4544,6 +4584,9 @@ void GMFreeRide::tickLicenseTest( float deltaTime ) {
                 }
             }
             SaveProfile( "licence test passed" );
+        }
+        if ( pCupWon != nullptr ) {
+            playCupScene( *pCupWon ); // after the save: a quit in the scene keeps the cup
         }
         // A duel: first place beats the rival and pays RACING_DUEL_<class> [DATA: DBRewardXP; CODE-dev 0x99d6a0 builds
         // "RACING_DUEL_%s"; INF: the cinematics DUEL_WIN_ / C_DUEL_ are not played].
@@ -9788,6 +9831,14 @@ void GMFreeRide::tick( float deltaTime ) {
                     break;
                 }
             }
+        }
+        if ( bPendingCredits && mapScreen.isLoaded() && ++creditsFrames == 90 ) {
+            bPendingCredits = false;
+            OTDU_LOG_INFO( "FREERIDE: the game is won -> the credits\n" );
+            mapScreen.resetCamera( carWorld.getTranslation() );
+            mapScreen.setPlayerInfo( setup.Db.ModelName, 0.0 );
+            mapScreen.setStartCamera( camera );
+            mapScreen.openFinaleCredits();
         }
         if ( pendingQuest == "jane" && ++questFrames == 60 ) {
             pendingQuest.clear();

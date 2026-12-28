@@ -65,6 +65,12 @@ struct CinViewerRequest {
     // another island: the casino seaplane trip, departure then arrival). The
     // last one's Next ends the chain; only it writes the StoryHandoff.
     std::vector<CinViewerRequest> After;
+    // The drive resumes here instead of where the scene left its car (the cup
+    // scenes: a podium car on a show floor; the drive goes on at the finish line).
+    bool bReturnAt = false;
+    Vector3f ReturnPosition;
+    float ReturnYaw = 0.0f;
+    bool bCredits = false; // copied to the StoryHandoff: the credits roll when the drive resumes
 };
 CinViewerRequest &GetCinViewerRequest();
 
@@ -87,6 +93,7 @@ struct StoryHandoff {
     std::string OpenSchoolTest;
     // A quest to begin when the drive resumes ("jane": the Jane event's intro scene just played).
     std::string StartQuest;
+    bool bCredits = false; // the game is won: open the map screen's credits roll
 };
 StoryHandoff &GetStoryHandoff();
 
@@ -136,6 +143,8 @@ private:
     bool bEnded = false;
     float endFade = -1.0f; // story end: the white flash out (s), -1 = none
     float time = 0.0f;
+    void writeHandoff(); // how the drive resumes after the scene (StoryHandoff)
+    void finish();       // the next scene of the chain, or the request's next mode
     // The tool layer (-cinehud 0|1, -cinepaths; the camera key pauses, the
     // menu left / right step half a second while paused).
     bool bPaused = false;
